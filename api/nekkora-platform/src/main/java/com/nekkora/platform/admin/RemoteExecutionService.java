@@ -94,8 +94,8 @@ public class RemoteExecutionService {
                        c.answer_valid_until > clock_timestamp(),
                        EXISTS (SELECT 1 FROM public.automation_python_selections s WHERE s.organization_id = c.organization_id
                                   AND s.automation_id = c.automation_id AND s.agent_id = c.agent_id AND s.environment_id = c.environment_id)
-                       AND c.requirements_revision = (SELECT max(r.revision_number) FROM public.automation_runtime_requirements r
-                                                       WHERE r.organization_id = c.organization_id AND r.automation_id = c.automation_id)
+                       AND c.requirements_revision = public.automation_requirements_revision_for(c.organization_id, c.automation_id,
+                                                       public.automation_latest_published_version(c.organization_id, c.automation_id))
                   FROM public.remote_dependency_checks c
                  WHERE c.organization_id = ? AND c.automation_id = ? AND c.agent_id = ? ORDER BY c.requested_at DESC, c.check_id LIMIT 1
                 """).param(org).param(automation).param(agent).query((rs, n) -> {

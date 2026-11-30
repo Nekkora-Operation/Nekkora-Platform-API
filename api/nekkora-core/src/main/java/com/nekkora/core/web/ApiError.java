@@ -113,6 +113,11 @@ public enum ApiError {
     RUNTIME_REQUIREMENTS_UNRESOLVED(HttpStatus.CONFLICT, "conflict", "runtime_requirements_unresolved"),
     /** Idem: outra pessoa declarou depois da revisao que esta pessoa viu; nada foi gravado. */
     RUNTIME_REQUIREMENTS_CHANGED(HttpStatus.CONFLICT, "conflict", "runtime_requirements_changed"),
+    /** AMBIENTE-PYTHON-002: uma biblioteca acrescentada repete uma dependencia FIXA do pacote com outra versao (ou extras), ou duas
+     *  acrescentadas se contradizem; nada foi gravado. Mudar a do pacote exige um pacote novo. */
+    RUNTIME_REQUIREMENTS_CONFLICT(HttpStatus.CONFLICT, "conflict", "runtime_requirements_conflict"),
+    /** AMBIENTE-PYTHON-002 (077): as dependencias sao declaradas POR VERSAO; a declaracao da automacao inteira nao e mais aceita. */
+    RUNTIME_REQUIREMENTS_BY_VERSION(HttpStatus.CONFLICT, "conflict", "runtime_requirements_by_version"),
     // Solicitacao de execucao remota (T02): cada exigencia que falta tem o seu motivo, para a tela dizer o que falta.
     /** Nao ha autorizacao de execucao desta versao para o Worker da maquina. */
     REMOTE_AUTHORIZATION_MISSING(HttpStatus.CONFLICT, "conflict", "remote_authorization_missing"),

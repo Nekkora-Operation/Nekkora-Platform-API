@@ -175,11 +175,19 @@ class ManagedEnvironmentIT extends PlatformTestBase {
         assertThat(a.status()).as(a.body()).isEqualTo(201);
     }
 
+    /**
+     * AMBIENTE-PYTHON-002 (077): a declaracao DA AUTOMACAO (antiga, de antes da 077) nao e mais criada pela API; aqui ela e gravada
+     * pelo papel real nekkora_platform como estaria no banco, para estes cenarios continuarem provando a regra que vale para ela
+     * (todas as versoes sem declaracao propria a usam). A declaracao por versao e provada em RuntimeRequirementsByVersionIT.
+     */
     private void declare(Setup s, String text) {
-        String current = valueUnchecked("SELECT coalesce(max(revision_number), 0) FROM automation_runtime_requirements WHERE automation_id = '" + s.automation() + "'");
-        String body = text == null ? "{\"source\":\"PACKAGE\"" : "{\"source\":\"TEXT\",\"text\":" + JSON.writeValueAsString(text);
-        assertThat(put(s.admin(), s.o() + "/automations/" + s.automation() + "/runtime-requirements", body + ("0".equals(current) ? "" : ",\"expectedRevision\":" + current) + "}")
-                .status()).isEqualTo(201);
+        int next = Integer.parseInt(valueUnchecked("SELECT coalesce(max(revision_number), 0) + 1 FROM automation_runtime_requirements WHERE automation_id = '"
+                + s.automation() + "'"));
+        java.util.List<String> deps = text == null ? java.util.List.of() : com.nekkora.platform.artifact.RequirementsText.parse(text).dependencies();
+        String sql = "INSERT INTO automation_runtime_requirements (automation_id, revision_number, organization_id, workspace_id, source, dependencies, "
+                + "content_sha256, declared_by_membership_id) VALUES ('" + s.automation() + "', " + next + ", '" + s.org().id() + "', '" + s.workspace() + "', "
+                + (text == null ? 1 : 3) + ", '" + JSON.writeValueAsString(deps) + "'::jsonb, repeat('a', 64), '" + s.org().adminMembership() + "')";
+        assertThat(as("nekkora_platform", s.org().id(), sql)).as(sql).isEqualTo("OK");
     }
 
     private BrowserClient.Response request(Setup s, Machine m, UUID version, String mode) {
@@ -373,6 +381,47 @@ class ManagedEnvironmentIT extends PlatformTestBase {
         assertThat(value("SELECT count(*) FROM automation_admin_events WHERE automation_id = '" + s.automation() + "' AND act = 14")).isEqualTo("1");
         assertThat(request(s, m, s.version(), "MANAGED").body()).contains("managed_environment_not_authorized");
         assertThat(request(s, m, s.version(), null).status()).isEqualTo(201);
+    }
+
+    /**
+     * AMBIENTE-PYTHON-002 (077): declarar as dependencias da versao 2 nao muda a lista nem o aceite da versao 1; e uma nova
+     * geracao da lista que falha na versao 1 nao derruba o aceite que ela ja tem (o aceite so muda com a revisao ou o Python).
+     */
+    @Test
+    void aDeclaracaoDaVersao2NaoMudaOAceiteDaVersao1EUmaNovaListaQueFalhaNaoDerrubaOAceite() throws Exception {
+        Setup s = setup("[\"nekkora-fixture-a==1.2.3\"]");
+        Machine m = machine(s, "Versoes", true);
+        String sha = accepted(s, m, List.of(new ManagedLock.Item("nekkora-fixture-a", "1.2.3", SHA_A, null)));
+        UUID v2 = publish(s.org(), s.workspace(), s.automation(), "[\"nekkora-fixture-a==1.2.3\"]");
+        authorize(s, m, v2);
+        // a versao 2 herda a declaracao antiga (revisao 1) e ganha a sua propria
+        BrowserClient.Response d2 = put(s.admin(), s.o() + "/automation-versions/" + v2 + "/runtime-requirements",
+                "{\"items\":[{\"dependency\":\"extra-lib==2.0.0\",\"origin\":\"MANUAL\"}],\"expectedRevision\":1}");
+        assertThat(d2.status()).as(d2.body()).isEqualTo(201);
+        // a versao 1: mesma revisao, mesma lista, aceite vigente
+        JsonNode v1 = JSON.readTree(view(s, m).body());
+        assertThat(v1.get("requirements").get("revision").asInt()).isEqualTo(1);
+        assertThat(v1.get("requirements").get("dependencies").toString()).isEqualTo("[\"nekkora-fixture-a==1.2.3\"]");
+        assertThat(v1.get("authorization").get("status").asString()).isEqualTo("CURRENT");
+        assertThat(candidate(s, m).get("managedEnvironment").get("authorized").asString()).isEqualTo("CURRENT");
+        // a versao 2: a lista dela, sem aceite
+        JsonNode w2 = JSON.readTree(s.admin().get(s.env(m) + "?versionId=" + v2).body());
+        assertThat(w2.get("requirements").get("revision").asInt()).isEqualTo(2);
+        assertThat(w2.get("requirements").get("dependencies").toString()).isEqualTo("[\"nekkora-fixture-a==1.2.3\",\"extra-lib==2.0.0\"]");
+        assertThat(w2.get("authorization").isNull()).isTrue();
+        // uma nova lista da versao 1 que a maquina nao consegue gerar: a falha aparece, e o aceite continua o mesmo
+        assertThat(resolve(s, m).status()).isEqualTo(201);
+        assertThat(as("nekkora_ingestion", s.org().id(), "UPDATE managed_environment_resolutions SET outcome = 4, python_version = '3.12.10', pip_version = '25.0.1', "
+                + "failure_phase = 'NOT_FOUND', failure_requirement = 'nekkora-fixture-a==1.2.3', failure_summary = 'nao encontrado' WHERE agent_id = '" + m.agent()
+                + "' AND outcome IS NULL")).isEqualTo("OK");
+        JsonNode after = JSON.readTree(view(s, m).body());
+        assertThat(after.get("resolution").get("outcome").asString()).isEqualTo("NOT_RESOLVED");
+        assertThat(after.get("authorization").get("status").asString()).isEqualTo("CURRENT");
+        assertThat(after.get("authorization").get("lockSha256").asString()).isEqualTo(sha);
+        // e a solicitacao no ambiente por execucao segue com o lock aceito
+        BrowserClient.Response r = request(s, m, s.version(), "MANAGED");
+        assertThat(r.status()).as(r.body()).isEqualTo(201);
+        assertThat(JSON.readTree(r.body()).get("attempts").get(0).get("environment").get("lockSha256").asString()).isEqualTo(sha);
     }
 
     @Test
