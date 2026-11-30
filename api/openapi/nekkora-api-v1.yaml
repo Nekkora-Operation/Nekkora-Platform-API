@@ -4617,7 +4617,8 @@ paths:
       summary: 'Previa de importar um requirements.txt ou incluir uma biblioteca (nada e gravado)'
       description: >
         AMBIENTE-PYTHON-002 (077). Exige automation.manage. current: a lista acrescentada que a pessoa ve agora (ainda nao salva).
-        text: o requirements.txt importado (origin IMPORT) ou a biblioteca digitada (origin MANUAL). mode ADD = adicionar a lista;
+        text: o requirements.txt importado (origin IMPORT), a biblioteca digitada (origin MANUAL) ou as linhas adotadas do
+        requirements.txt do pacote (origin PACKAGE_FILE). mode ADD = adicionar a lista;
         REPLACE = substituir as bibliotecas acrescentadas na Platform (as do pacote ficam). Cada linha recebe um outcome: ADDED,
         ALREADY_IN_PACKAGE, ALREADY_LISTED (nao geram linha nova), CONFLICT_PACKAGE (corrigir o pacote), CONFLICT_LISTED ou
         INVALID (kind diz por que). items: a lista final se for confirmada. resolved false: a confirmacao fica bloqueada.
@@ -6564,6 +6565,22 @@ components:
         scope: { type: string, enum: [VERSION, AUTOMATION], description: '077: VERSION = desta versao; AUTOMATION = declaracao antiga da automacao' }
         automationVersionId: { type: [string, 'null'], format: uuid }
         items: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementItem' } }
+    RuntimeRequirementLine:
+      type: object
+      required: [number, text, kind, problem]
+      properties:
+        number: { type: integer, minimum: 1 }
+        text: { type: string, description: 'A linha sem o comentario, saneada e limitada' }
+        kind: { type: string, enum: [EXACT, DUPLICATE, CONFLICT, RANGE, NO_VERSION, MARKER, REMOTE, LOCAL_PATH, INCLUDE, OPTION, HASH, UNKNOWN] }
+        problem: { type: boolean }
+        dependency: { type: [string, 'null'], description: 'nome[extras]==versao, so em EXACT' }
+    RuntimeRequirementsEffective:
+      type: object
+      required: [dependencies, conflicts, resolved]
+      properties:
+        dependencies: { type: array, items: { type: string } }
+        conflicts: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementsConflict' } }
+        resolved: { type: boolean }
     RuntimeRequirementItem:
       type: object
       additionalProperties: false
@@ -6601,14 +6618,14 @@ components:
           properties:
             status: { type: string, enum: [FOUND, ABSENT, TOO_LARGE, UNREADABLE, NOT_READ] }
             sha256: { type: [string, 'null'], pattern: '^[0-9a-f]{64}$' }
-            lines: { $ref: '#/components/schemas/RuntimeRequirementsAnalysis/properties/lines' }
+            lines: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementLine' } }
             dependencies: { type: array, items: { type: string } }
             resolved: { type: boolean }
             truncated: { type: boolean, description: 'Mais de 400 linhas com conteudo: as excedentes nao foram guardadas' }
             notInList: { type: array, items: { type: string }, description: 'Do arquivo, ainda fora da lista (nem fixa, nem acrescentada)' }
             conflicts: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementsConflict' } }
         declared: { $ref: '#/components/schemas/RuntimeRequirementsDeclared' }
-        effective: { $ref: '#/components/schemas/RuntimeRequirements/properties/effective' }
+        effective: { $ref: '#/components/schemas/RuntimeRequirementsEffective' }
         acceptedMachines:
           type: array
           items:
@@ -6625,7 +6642,7 @@ components:
         current: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/RuntimeRequirementItem' } }
         text: { type: string, maxLength: 262144 }
         mode: { type: string, enum: [ADD, REPLACE] }
-        origin: { type: string, enum: [IMPORT, MANUAL] }
+        origin: { type: string, enum: [IMPORT, MANUAL, PACKAGE_FILE] }
     RuntimeRequirementsPreview:
       type: object
       required: [lines, items, resolved]

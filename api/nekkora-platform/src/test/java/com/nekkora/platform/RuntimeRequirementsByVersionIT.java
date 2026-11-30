@@ -228,6 +228,9 @@ class RuntimeRequirementsByVersionIT extends PlatformTestBase {
         // inclusao manual de uma biblioteca: a mesma previa com origem MANUAL
         p = JSON.readTree(c.admin().post(c.reqs(v1) + "/preview", previewBody(current, "Python_Dateutil==2.9.0.post0", "ADD", "MANUAL")).body());
         assertThat(p.get("items").get(1).get("origin").asString()).isEqualTo("MANUAL");
+        // adotar as do requirements.txt do pacote: a mesma previa, com a origem do arquivo do pacote
+        p = JSON.readTree(c.admin().post(c.reqs(v1) + "/preview", previewBody(current, "openpyxl==3.1.5", "ADD", "PACKAGE_FILE")).body());
+        assertThat(p.get("items").get(1).get("origin").asString()).isEqualTo("PACKAGE_FILE");
         assertThat(value("SELECT count(*) FROM automation_runtime_requirements WHERE automation_id = '" + c.automation() + "'")).isEqualTo("0");
         // previas malformadas
         for (String bad : new String[] {"{}", previewBody(current, "x==1", "MERGE", "IMPORT"), previewBody(current, "x==1", "ADD", "AUTOMATION"),

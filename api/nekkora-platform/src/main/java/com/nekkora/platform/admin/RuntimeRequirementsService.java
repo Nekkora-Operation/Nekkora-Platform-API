@@ -194,11 +194,11 @@ public class RuntimeRequirementsService {
     /**
      * Previa, sem gravar, de acrescentar um texto (requirements.txt importado, ou uma biblioteca digitada) a lista atual
      * {@code current} (o que a pessoa ve na tela, ainda nao salvo). {@code mode} ADD (adicionar a lista) ou REPLACE (substituir
-     * as acrescentadas na Platform; as do pacote ficam). {@code origin}: IMPORT ou MANUAL. Exige automation.manage.
+     * as acrescentadas na Platform; as do pacote ficam). {@code origin}: IMPORT, MANUAL ou PACKAGE_FILE (adotar as do requirements.txt do pacote). Exige automation.manage.
      */
     public Preview preview(UUID org, ValidSession actor, String token, UUID versionId, List<Item> current, String text, String mode, String origin) {
         if (text == null || text.length() > RequirementsText.MAX_CHARS || !List.of("ADD", "REPLACE").contains(String.valueOf(mode))
-                || !List.of("IMPORT", "MANUAL").contains(String.valueOf(origin))) {
+                || !List.of("IMPORT", "MANUAL", "PACKAGE_FILE").contains(String.valueOf(origin))) {
             throw ApiException.invalid("previa");
         }
         List<Item> mine = validItems(current, false);
