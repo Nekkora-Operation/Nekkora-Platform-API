@@ -456,6 +456,101 @@ class ScheduleIT extends PlatformTestBase {
         assertThat(state(sid)).isEqualTo("2:3");
     }
 
+    /** Fecha uma resolucao do ambiente gerenciado e autoriza (aceite); devolve o id da autorizacao. */
+    private String authorizeManaged(Setup s, Machine m, String env, String pin) throws Exception {
+        assertThat(s.admin().post(env + "/resolutions", "{\"versionId\":\"" + s.version() + "\"}").status()).isEqualTo(201);
+        String file = "nekkora_fixture_a-" + pin + "-py3-none-any.whl";
+        String digest = (pin.endsWith("3") ? "a1" : "b2").repeat(32);
+        List<ManagedLock.Item> lock = List.of(new ManagedLock.Item("nekkora-fixture-a", pin, digest, file));
+        String sha = ManagedLock.sha256(lock);
+        assertThat(as("nekkora_ingestion", s.org().id(), "UPDATE managed_environment_resolutions SET outcome = 1, python_version = '3.12.10', pip_version = '25.0.1', "
+                + "lock = '[{\"name\":\"nekkora-fixture-a\",\"version\":\"" + pin + "\",\"sha256\":\"" + digest + "\",\"fileName\":\"" + file + "\"}]'::jsonb, "
+                + "lock_sha256 = '" + sha + "' WHERE agent_id = '" + m.agent() + "' AND outcome IS NULL")).isEqualTo("OK");
+        String resolution = JSON.readTree(s.admin().get(env + "?versionId=" + s.version()).body()).get("resolution").get("resolutionId").asString();
+        BrowserClient.Response a = s.admin().post(env + "/authorizations", "{\"versionId\":\"" + s.version() + "\",\"resolutionId\":\"" + resolution
+                + "\",\"lockSha256\":\"" + sha + "\",\"checks\":[],\"acknowledge\":true}");
+        assertThat(a.status()).as(a.body()).isEqualTo(201);
+        return value("SELECT authorization_id::text FROM managed_environment_authorizations WHERE agent_id = '" + m.agent() + "' AND revoked_at IS NULL");
+    }
+
+    @Test
+    void aceiteSubstituidoPorOutroImpedeEPedeRevisaoSemAdotar() throws Exception {
+        Setup s = setup();
+        Machine m = machine(s, "Aceite novo");
+        String env = s.o() + "/automations/" + s.automation() + "/remote-machines/" + m.agent() + "/managed-environment";
+        String primeiro = authorizeManaged(s, m, env, "1.2.3");
+        When w = inMinutes(3);
+        BrowserClient.Response r = s.admin().post(s.schedules(), config("Gerenciado", s.version(), m, "MANAGED", "DAILY", null, null, w.time(), "America/Sao_Paulo", null, null));
+        assertThat(r.status()).as(r.body()).isEqualTo(201);
+        UUID sid = id(JSON.readTree(r.body()));
+        assertThat(value("SELECT managed_authorization_id::text FROM remote_schedule_revisions WHERE schedule_id = '" + sid + "'")).isEqualTo(primeiro);
+        // outra configuracao autorizada passa a valer (novo aceite, outro lock): o agendamento NAO adota a nova
+        assertThat(delete(s.admin(), env + "/authorizations/current?versionId=" + s.version()).status()).isEqualTo(204);
+        String segundo = authorizeManaged(s, m, env, "1.2.4");
+        assertThat(segundo).isNotEqualTo(primeiro);
+        JsonNode g = JSON.readTree(s.admin().get("/api/v1/o/" + s.org().id() + "/schedules/" + sid).body());
+        assertThat(g.get("review").toString()).isEqualTo("[\"ACCEPTANCE_CHANGED\"]");
+        cycleAt(w.at().plusSeconds(5));
+        assertThat(occurrences(sid)).containsExactly("2:ACCEPTANCE_CHANGED:false");
+        assertThat(state(sid)).isEqualTo("2:3");
+        assertThat(value("SELECT count(*) FROM remote_executions WHERE organization_id = '" + s.org().id() + "'")).isEqualTo("0");
+        assertThat(value("SELECT managed_authorization_id::text FROM remote_schedule_revisions WHERE schedule_id = '" + sid + "'")).isEqualTo(primeiro);
+        schedules.clock(Clock.systemUTC());
+        assertThat(s.admin().post("/api/v1/o/" + s.org().id() + "/schedules/" + sid + "/resume", "{}").body()).contains("schedule_not_activatable");
+    }
+
+    @Test
+    void assumirExigeConfirmacaoDeIdentidadeEPausarNaoTransfere() throws Exception {
+        Setup s = setup();
+        Machine m = machine(s, "Assumir");
+        TestUser ana = internalUser(s.org(), true, 2);
+        grantWorkspaceRole(s.org(), ana, s.workspace(), "WORKSPACE_ADMIN");
+        BrowserClient b = browser();
+        firstLogin(b, s.org().id(), ana);
+        stepUp(b, s.org(), ana.id());
+        BrowserClient.Response r = b.post(s.schedules(), config("Da Ana", s.version(), m, "PREPARED", "DAILY", null, null, inMinutes(30).time(), "America/Sao_Paulo", null, null));
+        assertThat(r.status()).as(r.body()).isEqualTo(201);
+        UUID sid = id(JSON.readTree(r.body()));
+        String anaMembership = valueUnchecked("SELECT membership_id FROM organization_memberships WHERE user_id = '" + ana.id() + "'");
+        String path = "/api/v1/o/" + s.org().id() + "/schedules/" + sid;
+        // pausar (por outra pessoa) nao transfere
+        assertThat(s.admin().post(path + "/pause", "{}").status()).isEqualTo(200);
+        assertThat(valueUnchecked("SELECT responsible_membership_id::text FROM remote_schedules WHERE schedule_id = '" + sid + "'")).isEqualTo(anaMembership);
+        // a Bia, administradora do ambiente, sem a confirmacao de identidade: recusado, nada muda
+        TestUser bia = internalUser(s.org(), true, 2);
+        grantWorkspaceRole(s.org(), bia, s.workspace(), "WORKSPACE_ADMIN");
+        BrowserClient bb = browser();
+        firstLogin(bb, s.org().id(), bia);
+        BrowserClient.Response sem = bb.post(path + "/take-responsibility", "{}");
+        assertThat(sem.status()).isEqualTo(403);
+        assertThat(sem.body()).contains("step_up_required");
+        assertThat(valueUnchecked("SELECT responsible_membership_id::text FROM remote_schedules WHERE schedule_id = '" + sid + "'")).isEqualTo(anaMembership);
+        // OPERATOR nao assume (convencao de visibilidade)
+        TestUser op = internalUser(s.org(), true, 2);
+        grantWorkspaceRole(s.org(), op, s.workspace(), "OPERATOR");
+        BrowserClient ob = browser();
+        firstLogin(ob, s.org().id(), op);
+        stepUp(ob, s.org(), op.id());
+        assertThat(ob.post(path + "/take-responsibility", "{}").status()).isEqualTo(404);
+        assertThat(JSON.readTree(s.admin().get(path + "/events").body()).get("items").toString()).doesNotContain("RESPONSIBILITY_TAKEN");
+        // com a confirmacao: assume, com a trilha (quem, de quem); continua pausado
+        stepUp(bb, s.org(), bia.id());
+        BrowserClient.Response ok = bb.post(path + "/take-responsibility", "{}");
+        assertThat(ok.status()).as(ok.body()).isEqualTo(200);
+        String biaMembership = valueUnchecked("SELECT membership_id FROM organization_memberships WHERE user_id = '" + bia.id() + "'");
+        assertThat(JSON.readTree(ok.body()).get("responsible").get("membershipId").asString()).isEqualTo(biaMembership);
+        assertThat(state(sid)).isEqualTo("2:1");
+        JsonNode taken = null;
+        for (JsonNode e : JSON.readTree(s.admin().get(path + "/events").body()).get("items")) {
+            if ("RESPONSIBILITY_TAKEN".equals(e.get("act").asString())) {
+                taken = e;
+            }
+        }
+        assertThat(taken).isNotNull();
+        assertThat(taken.get("actorMembershipId").asString()).isEqualTo(biaMembership);
+        assertThat(taken.get("details").get("previousResponsible").asString()).isEqualTo(anaMembership);
+    }
+
     @Test
     void bloqueioDaNekkoraELicencaRecusamAOcorrenciaSemPausar() throws Exception {
         Setup s = setup();
