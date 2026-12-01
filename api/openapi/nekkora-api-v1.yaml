@@ -4497,7 +4497,8 @@ paths:
       operationId: getRuntimeRequirements
       summary: 'Dependencias declaradas, as do pacote publicado e o efetivo'
       description: >
-        Exige automation.read no ambiente da automacao. declared: a revisao vigente da declaracao (null = ninguem declarou).
+        Exige automation.read no ambiente da automacao. declared: a revisao que vale para a versao publicada mais recente (077: a
+        dela; sem nenhuma, a declaracao antiga da automacao; null = nenhuma).
         published: as dependencias do manifesto da versao publicada mais recente (null = sem versao publicada). effective: o
         manifesto mais os acrescimos declarados; a mesma biblioteca declarada com versao ou extras diferentes dos do manifesto
         aparece em conflicts e deixa resolved em false - o manifesto prevalece e nunca e enfraquecido.
@@ -4514,9 +4515,11 @@ paths:
     put:
       tags: [Dependencias de execucao]
       operationId: declareRuntimeRequirements
-      summary: 'Declara as dependencias de execucao (cria a revisao seguinte)'
+      summary: 'Nao grava mais (077): as dependencias sao declaradas por versao'
       description: >
-        Exige automation.manage no ambiente da automacao. source PACKAGE (so as do pacote) ou NONE_CONFIRMED (sem dependencias
+        AMBIENTE-PYTHON-002 (077): exige automation.manage e responde SEMPRE 409 conflict + runtime_requirements_by_version; nada
+        e gravado. Declare em PUT /automation-versions/{version}/runtime-requirements. As declaracoes ja gravadas por esta rota
+        continuam valendo para as versoes sem declaracao propria. Texto historico da rota (ate a 076): source PACKAGE (so as do pacote) ou NONE_CONFIRMED (sem dependencias
         externas, confirmado): sem text. source FILE (conteudo de um requirements.txt) ou TEXT (digitado): text obrigatorio, lido
         estaticamente com as regras do aplicativo; so nome==versao (com extras) entra. Qualquer linha que nao se representa
         (faixa, sem versao, marcador, endereco, caminho, inclusao, opcao, hash, conflito) recusa a declaracao inteira: 409 conflict
@@ -4551,6 +4554,79 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [text], properties: { text: { type: string, maxLength: 262144 } } } } } }
       responses:
         '200': { description: 'Situacao de cada linha', content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeRequirementsAnalysis' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/o/{org}/automation-versions/{version}/runtime-requirements:
+    get:
+      tags: [Dependencias de execucao]
+      operationId: getVersionRuntimeRequirements
+      summary: 'Dependencias Python de uma versao (rascunho ou publicada)'
+      description: >
+        AMBIENTE-PYTHON-002 (077). Exige automation.read no ambiente da automacao. packageDependencies: as do manifesto do pacote
+        da versao (fixas; mudar exige outro pacote). packageFile: o requirements.txt da RAIZ do pacote, lido estaticamente no
+        envio (FOUND, ABSENT, TOO_LARGE, UNREADABLE; NOT_READ = pacote enviado antes da 077; null = versao sem pacote), com as
+        linhas, o que a lista ainda nao tem (notInList) e o que contradiz uma fixa (conflicts). declared: a revisao que vale para
+        esta versao (scope VERSION = dela; AUTOMATION = declaracao antiga da automacao, valida para as versoes sem declaracao
+        propria). acceptedMachines: maquinas com aceite do ambiente por execucao desta versao (uma declaracao nova pede aceite de
+        novo nelas).
+      security: [ { sessionCookie: [] } ]
+      parameters: [ { $ref: '#/components/parameters/Org' }, { name: version, in: path, required: true, schema: { type: string, format: uuid }, description: 'malformado -> 400' } ]
+      responses:
+        '200': { description: 'Dependencias da versao', content: { application/json: { schema: { $ref: '#/components/schemas/VersionRuntimeRequirements' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      tags: [Dependencias de execucao]
+      operationId: declareVersionRuntimeRequirements
+      summary: 'Declara as bibliotecas acrescentadas na Platform para esta versao (cria a revisao seguinte, so desta versao)'
+      description: >
+        AMBIENTE-PYTHON-002 (077). Exige automation.manage. items: as bibliotecas acrescentadas (nome==versao, extras opcionais),
+        cada uma com a origem (PACKAGE_FILE = adotada do requirements.txt do pacote, IMPORT, MANUAL, AUTOMATION = trazida da
+        declaracao antiga); lista vazia = so as do pacote. Igual a uma fixa do pacote: nao e gravada de novo. Repetida igual: uma
+        so. Item que nao e nome==versao: 409 runtime_requirements_unresolved. Outra versao (ou extras) de uma fixa do pacote, ou
+        duas acrescentadas que se contradizem: 409 runtime_requirements_conflict (corrigir o pacote para mudar uma fixa).
+        expectedRevision: a revisao que valia para a versao quando a pessoa viu (ausente = nenhuma); se mudou, 409
+        runtime_requirements_changed. Nada e gravado em nenhuma recusa. So afeta esta versao: as outras e os aceites delas nao
+        mudam. Auditoria (ato 10, com a versao).
+      security: [ { sessionCookie: [], csrfHeader: [] } ]
+      parameters: [ { $ref: '#/components/parameters/Org' }, { name: version, in: path, required: true, schema: { type: string, format: uuid }, description: 'malformado -> 400' } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/VersionRuntimeRequirementsDeclaration' } } } }
+      responses:
+        '201': { description: 'Revisao criada', content: { application/json: { schema: { $ref: '#/components/schemas/VersionRuntimeRequirements' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/o/{org}/automation-versions/{version}/runtime-requirements/preview:
+    post:
+      tags: [Dependencias de execucao]
+      operationId: previewVersionRuntimeRequirements
+      summary: 'Previa de importar um requirements.txt ou incluir uma biblioteca (nada e gravado)'
+      description: >
+        AMBIENTE-PYTHON-002 (077). Exige automation.manage. current: a lista acrescentada que a pessoa ve agora (ainda nao salva).
+        text: o requirements.txt importado (origin IMPORT), a biblioteca digitada (origin MANUAL) ou as linhas adotadas do
+        requirements.txt do pacote (origin PACKAGE_FILE). mode ADD = adicionar a lista;
+        REPLACE = substituir as bibliotecas acrescentadas na Platform (as do pacote ficam). Cada linha recebe um outcome: ADDED,
+        ALREADY_IN_PACKAGE, ALREADY_LISTED (nao geram linha nova), CONFLICT_PACKAGE (corrigir o pacote), CONFLICT_LISTED ou
+        INVALID (kind diz por que). items: a lista final se for confirmada. resolved false: a confirmacao fica bloqueada.
+      security: [ { sessionCookie: [], csrfHeader: [] } ]
+      parameters: [ { $ref: '#/components/parameters/Org' }, { name: version, in: path, required: true, schema: { type: string, format: uuid }, description: 'malformado -> 400' } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeRequirementsPreviewRequest' } } } }
+      responses:
+        '200': { description: 'Previa', content: { application/json: { schema: { $ref: '#/components/schemas/RuntimeRequirementsPreview' } } } }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -4673,7 +4749,7 @@ components:
     Error:
       type: object
       required: [error]
-      properties: { error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, already_member, account_exists, account_unavailable, rate_limited, internal_error, service_unavailable, unsupported_contract, gone] }, reason: { type: string, enum: [workspace_name_taken, step_up_required, worker_limit_reached, license_already_assigned, automation_already_licensed, license_not_valid, license_automation_archived, license_ended, license_period_overlaps, license_period_already_ended, license_model_unchanged, license_preview_changed, license_required, license_expired, run_not_covered, capacity_pending_limit_reached, license_not_assigned, license_transfer_same_automation, license_transfer_work_in_progress, organization_responsible_not_found, organization_responsible_is_client, previous_agent_session_has_outcome, previous_agent_session_already_reconciled, license_transfer_requester_not_admin, remote_execution_unavailable, runtime_requirements_unresolved, runtime_requirements_changed, remote_authorization_missing, remote_authorization_revoked, remote_authorization_expired, remote_machine_not_enabled, remote_machine_paused, remote_machine_incompatible, remote_machine_busy, remote_machine_unconfirmed, remote_machine_finishing, remote_previous_processes_pending, remote_previous_result_unconfirmed, remote_attempt_not_unconfirmed, remote_attempt_already_reconciled, remote_requirements_not_declared, remote_requirements_conflict, remote_package_not_supported, remote_package_not_registered, remote_python_not_selected, remote_python_not_in_inventory, remote_dependency_check_too_soon, remote_dependency_check_closed, remote_result_unavailable, remote_attempt_not_finished, remote_attempt_already_finished, remote_execution_cancel_requested, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken, organization_creation_client_profile, organization_creation_requires_request, empty_organization_limit_reached, organization_request_not_available, organization_request_not_pending, organization_request_own, organization_request_approver_without_identity, organization_request_responsible_not_eligible, organization_not_responsible, organization_work_in_progress, organization_blocked_by_nekkora, organization_state_conflict, license_unavailable, activation_worker_not_in_workspace, activation_automation_inactive, activation_without_workers, activation_renewal_not_applicable, client_invitation_internal_member, client_invitation_legacy_account, client_invitation_other_client, client_grant_exists, client_scope_unavailable, client_grant_widening_requires_request, organization_held, managed_environment_unavailable, managed_environment_machine_incompatible, managed_environment_base_not_installation, managed_environment_resolution_pending, managed_environment_resolution_not_current, managed_environment_lock_changed, managed_environment_not_authorized, managed_environment_changed, managed_environment_log_expired], description: 'PLATFORM-V2-001: motivo opcional de um codigo conhecido (conflict: workspace_name_taken, worker_limit_reached, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken; forbidden: step_up_required). 075 (LICENCIAMENTO-002): forbidden + organization_held = organizacao bloqueada pela Nekkora; nada novo foi feito, a leitura continua, procure o suporte. Cliente que nao o conhece trata o codigo como sempre' } }
+      properties: { error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, already_member, account_exists, account_unavailable, rate_limited, internal_error, service_unavailable, unsupported_contract, gone] }, reason: { type: string, enum: [workspace_name_taken, step_up_required, worker_limit_reached, license_already_assigned, automation_already_licensed, license_not_valid, license_automation_archived, license_ended, license_period_overlaps, license_period_already_ended, license_model_unchanged, license_preview_changed, license_required, license_expired, run_not_covered, capacity_pending_limit_reached, license_not_assigned, license_transfer_same_automation, license_transfer_work_in_progress, organization_responsible_not_found, organization_responsible_is_client, previous_agent_session_has_outcome, previous_agent_session_already_reconciled, license_transfer_requester_not_admin, remote_execution_unavailable, runtime_requirements_unresolved, runtime_requirements_changed, runtime_requirements_conflict, runtime_requirements_by_version, remote_authorization_missing, remote_authorization_revoked, remote_authorization_expired, remote_machine_not_enabled, remote_machine_paused, remote_machine_incompatible, remote_machine_busy, remote_machine_unconfirmed, remote_machine_finishing, remote_previous_processes_pending, remote_previous_result_unconfirmed, remote_attempt_not_unconfirmed, remote_attempt_already_reconciled, remote_requirements_not_declared, remote_requirements_conflict, remote_package_not_supported, remote_package_not_registered, remote_python_not_selected, remote_python_not_in_inventory, remote_dependency_check_too_soon, remote_dependency_check_closed, remote_result_unavailable, remote_attempt_not_finished, remote_attempt_already_finished, remote_execution_cancel_requested, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken, organization_creation_client_profile, organization_creation_requires_request, empty_organization_limit_reached, organization_request_not_available, organization_request_not_pending, organization_request_own, organization_request_approver_without_identity, organization_request_responsible_not_eligible, organization_not_responsible, organization_work_in_progress, organization_blocked_by_nekkora, organization_state_conflict, license_unavailable, activation_worker_not_in_workspace, activation_automation_inactive, activation_without_workers, activation_renewal_not_applicable, client_invitation_internal_member, client_invitation_legacy_account, client_invitation_other_client, client_grant_exists, client_scope_unavailable, client_grant_widening_requires_request, organization_held, managed_environment_unavailable, managed_environment_machine_incompatible, managed_environment_base_not_installation, managed_environment_resolution_pending, managed_environment_resolution_not_current, managed_environment_lock_changed, managed_environment_not_authorized, managed_environment_changed, managed_environment_log_expired], description: 'PLATFORM-V2-001: motivo opcional de um codigo conhecido (conflict: workspace_name_taken, worker_limit_reached, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken; forbidden: step_up_required). 075 (LICENCIAMENTO-002): forbidden + organization_held = organizacao bloqueada pela Nekkora; nada novo foi feito, a leitura continua, procure o suporte. Cliente que nao o conhece trata o codigo como sempre' } }
     WorkspacePermissionCode:
       description: 'Permissoes de workspace (14): podem aparecer em allWorkspaces e em atribuicoes de workspace. client_share.request (071): pedir compartilhamento com pessoa externa (WORKSPACE_ADMIN).'
       type: string
@@ -6454,13 +6530,7 @@ components:
         automationId: { type: string, format: uuid }
         declared:
           type: [object, 'null']
-          required: [revision, source, dependencies, contentSha256, declaredAt]
-          properties:
-            revision: { type: integer, minimum: 1 }
-            source: { type: string, enum: [PACKAGE, FILE, TEXT, NONE_CONFIRMED] }
-            dependencies: { type: array, items: { type: string }, description: 'Os acrescimos declarados' }
-            contentSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
-            declaredAt: { type: string, format: date-time }
+          $ref: '#/components/schemas/RuntimeRequirementsDeclared'
         published:
           type: [object, 'null']
           required: [automationVersionId, versionNumber, dependencies]
@@ -6483,6 +6553,114 @@ components:
                   published: { type: string }
                   declared: { type: string }
             resolved: { type: boolean }
+    RuntimeRequirementsDeclared:
+      type: [object, 'null']
+      required: [revision, source, dependencies, contentSha256, declaredAt, scope, items]
+      properties:
+        revision: { type: integer, minimum: 1, description: 'Numeracao unica da automacao' }
+        source: { type: string, enum: [PACKAGE, FILE, TEXT, NONE_CONFIRMED, COMPOSED] }
+        dependencies: { type: array, items: { type: string }, description: 'Os acrescimos declarados' }
+        contentSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        declaredAt: { type: string, format: date-time }
+        scope: { type: string, enum: [VERSION, AUTOMATION], description: '077: VERSION = desta versao; AUTOMATION = declaracao antiga da automacao' }
+        automationVersionId: { type: [string, 'null'], format: uuid }
+        items: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementItem' } }
+    RuntimeRequirementLine:
+      type: object
+      required: [number, text, kind, problem]
+      properties:
+        number: { type: integer, minimum: 1 }
+        text: { type: string, description: 'A linha sem o comentario, saneada e limitada' }
+        kind: { type: string, enum: [EXACT, DUPLICATE, CONFLICT, RANGE, NO_VERSION, MARKER, REMOTE, LOCAL_PATH, INCLUDE, OPTION, HASH, UNKNOWN] }
+        problem: { type: boolean }
+        dependency: { type: [string, 'null'], description: 'nome[extras]==versao, so em EXACT' }
+    RuntimeRequirementsEffective:
+      type: object
+      required: [dependencies, conflicts, resolved]
+      properties:
+        dependencies: { type: array, items: { type: string } }
+        conflicts: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementsConflict' } }
+        resolved: { type: boolean }
+    RuntimeRequirementItem:
+      type: object
+      additionalProperties: false
+      required: [dependency, origin]
+      properties:
+        dependency: { type: string, maxLength: 200, description: 'nome[extras]==versao' }
+        origin: { type: string, enum: [PACKAGE_FILE, IMPORT, MANUAL, AUTOMATION] }
+    RuntimeRequirementsConflict:
+      type: object
+      required: [name, published, declared]
+      properties:
+        name: { type: string }
+        published: { type: string }
+        declared: { type: string }
+    VersionRuntimeRequirementsDeclaration:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/RuntimeRequirementItem' } }
+        expectedRevision: { type: integer, minimum: 1, description: 'A revisao que valia para a versao; ausente = nenhuma' }
+    VersionRuntimeRequirements:
+      type: object
+      required: [automationId, automationVersionId, versionNumber, versionStatus, hasPackage, packageDependencies, packageFile, declared, effective, acceptedMachines]
+      properties:
+        automationId: { type: string, format: uuid }
+        automationVersionId: { type: string, format: uuid }
+        versionNumber: { type: integer }
+        versionStatus: { type: string, enum: [DRAFT, PUBLISHED, ARCHIVED] }
+        hasPackage: { type: boolean }
+        packageDependencies: { type: array, items: { type: string }, description: 'As do manifesto do pacote da versao: fixas' }
+        packageFile:
+          type: [object, 'null']
+          required: [status, sha256, lines, dependencies, resolved, truncated, notInList, conflicts]
+          properties:
+            status: { type: string, enum: [FOUND, ABSENT, TOO_LARGE, UNREADABLE, NOT_READ] }
+            sha256: { type: [string, 'null'], pattern: '^[0-9a-f]{64}$' }
+            lines: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementLine' } }
+            dependencies: { type: array, items: { type: string } }
+            resolved: { type: boolean }
+            truncated: { type: boolean, description: 'Mais de 400 linhas com conteudo: as excedentes nao foram guardadas' }
+            notInList: { type: array, items: { type: string }, description: 'Do arquivo, ainda fora da lista (nem fixa, nem acrescentada)' }
+            conflicts: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementsConflict' } }
+        declared: { $ref: '#/components/schemas/RuntimeRequirementsDeclared' }
+        effective: { $ref: '#/components/schemas/RuntimeRequirementsEffective' }
+        acceptedMachines:
+          type: array
+          items:
+            type: object
+            required: [agentId, name]
+            properties:
+              agentId: { type: string, format: uuid }
+              name: { type: string }
+    RuntimeRequirementsPreviewRequest:
+      type: object
+      additionalProperties: false
+      required: [current, text, mode, origin]
+      properties:
+        current: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/RuntimeRequirementItem' } }
+        text: { type: string, maxLength: 262144 }
+        mode: { type: string, enum: [ADD, REPLACE] }
+        origin: { type: string, enum: [IMPORT, MANUAL, PACKAGE_FILE] }
+    RuntimeRequirementsPreview:
+      type: object
+      required: [lines, items, resolved]
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            required: [number, text, kind, dependency, outcome, conflictsWith]
+            properties:
+              number: { type: integer, minimum: 1 }
+              text: { type: string }
+              kind: { type: string, enum: [EXACT, DUPLICATE, CONFLICT, RANGE, NO_VERSION, MARKER, REMOTE, LOCAL_PATH, INCLUDE, OPTION, HASH, UNKNOWN] }
+              dependency: { type: [string, 'null'] }
+              outcome: { type: string, enum: [ADDED, ALREADY_IN_PACKAGE, ALREADY_LISTED, CONFLICT_PACKAGE, CONFLICT_LISTED, INVALID] }
+              conflictsWith: { type: [string, 'null'], description: 'A dependencia com que conflita ou que ja cobre a linha' }
+        items: { type: array, items: { $ref: '#/components/schemas/RuntimeRequirementItem' } }
+        resolved: { type: boolean }
     AgentPairingRequest:
       type: object
       additionalProperties: false

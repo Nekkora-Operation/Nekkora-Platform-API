@@ -1,5 +1,6 @@
 package com.nekkora.platform.web;
 
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.CacheControl;
@@ -32,6 +33,14 @@ public class RuntimeRequirementsController {
     public record DeclareRequest(String source, String text, Integer expectedRevision) {
     }
 
+    /** 077: as bibliotecas acrescentadas na versao, com a origem; {@code expectedRevision}: a revisao que valia quando a pessoa viu. */
+    public record DeclareVersionRequest(List<RuntimeRequirementsService.Item> items, Integer expectedRevision) {
+    }
+
+    /** 077: previa de importacao (IMPORT) ou inclusao (MANUAL) sobre a lista atual da tela; mode ADD ou REPLACE. */
+    public record PreviewRequest(List<RuntimeRequirementsService.Item> current, String text, String mode, String origin) {
+    }
+
     private final RuntimeRequirementsService service;
 
     public RuntimeRequirementsController(RuntimeRequirementsService service) {
@@ -62,5 +71,35 @@ public class RuntimeRequirementsController {
         }
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(
                 service.declare(org, SessionFilter.principal(req), SessionFilter.token(req), automation, body.source(), body.text(), body.expectedRevision()));
+    }
+
+    // ------------------------------------------------------------------ AMBIENTE-PYTHON-002 (077): por versao
+
+    @GetMapping("/api/v1/o/{org}/automation-versions/{version}/runtime-requirements")
+    public ResponseEntity<RuntimeRequirementsService.VersionView> getVersion(@PathVariable UUID org, @PathVariable UUID version, HttpServletRequest req) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(service.getVersion(org, SessionFilter.principal(req), SessionFilter.token(req), version));
+    }
+
+    /** Previa sem gravar: a lista final, linha a linha, antes de a pessoa confirmar a importacao ou a inclusao. */
+    @PostMapping("/api/v1/o/{org}/automation-versions/{version}/runtime-requirements/preview")
+    public ResponseEntity<RuntimeRequirementsService.Preview> preview(@PathVariable UUID org, @PathVariable UUID version,
+                                                                      @RequestBody(required = false) PreviewRequest body, HttpServletRequest req) {
+        if (body == null) {
+            throw ApiException.invalid("corpo");
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.preview(org, SessionFilter.principal(req), SessionFilter.token(req),
+                version, body.current(), body.text(), body.mode(), body.origin()));
+    }
+
+    @PutMapping("/api/v1/o/{org}/automation-versions/{version}/runtime-requirements")
+    public ResponseEntity<RuntimeRequirementsService.VersionView> declareVersion(@PathVariable UUID org, @PathVariable UUID version,
+                                                                                 @RequestBody(required = false) DeclareVersionRequest body,
+                                                                                 HttpServletRequest req) {
+        if (body == null) {
+            throw ApiException.invalid("corpo");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(
+                service.declareVersion(org, SessionFilter.principal(req), SessionFilter.token(req), version, body.items(), body.expectedRevision()));
     }
 }

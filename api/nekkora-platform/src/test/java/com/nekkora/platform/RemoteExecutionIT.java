@@ -180,12 +180,19 @@ class RemoteExecutionIT extends PlatformTestBase {
         return a.field("authorizationId");
     }
 
+    /**
+     * AMBIENTE-PYTHON-002 (077): a declaracao DA AUTOMACAO (antiga, de antes da 077) nao e mais criada pela API; aqui ela e gravada
+     * pelo papel real nekkora_platform como estaria no banco, para estes cenarios continuarem provando a regra que vale para ela
+     * (todas as versoes sem declaracao propria a usam). A declaracao por versao e provada em RuntimeRequirementsByVersionIT.
+     */
     private void declare(Setup s, String text) {
-        Integer current = Integer.valueOf(valueUnchecked("SELECT coalesce(max(revision_number), 0) FROM automation_runtime_requirements WHERE automation_id = '"
+        int next = Integer.parseInt(valueUnchecked("SELECT coalesce(max(revision_number), 0) + 1 FROM automation_runtime_requirements WHERE automation_id = '"
                 + s.automation() + "'"));
-        String body = text == null ? "{\"source\":\"PACKAGE\"" : "{\"source\":\"TEXT\",\"text\":" + JSON.writeValueAsString(text);
-        assertThat(put(s.admin(), s.o() + "/automations/" + s.automation() + "/runtime-requirements", body + (current == 0 ? "" : ",\"expectedRevision\":" + current) + "}")
-                .status()).isEqualTo(201);
+        java.util.List<String> deps = text == null ? java.util.List.of() : com.nekkora.platform.artifact.RequirementsText.parse(text).dependencies();
+        String sql = "INSERT INTO automation_runtime_requirements (automation_id, revision_number, organization_id, workspace_id, source, dependencies, "
+                + "content_sha256, declared_by_membership_id) VALUES ('" + s.automation() + "', " + next + ", '" + s.org().id() + "', '" + s.workspace() + "', "
+                + (text == null ? 1 : 3) + ", '" + JSON.writeValueAsString(deps) + "'::jsonb, repeat('a', 64), '" + s.org().adminMembership() + "')";
+        assertThat(as("nekkora_platform", s.org().id(), sql)).as(sql).isEqualTo("OK");
     }
 
     private static String body(Setup s, Machine m, UUID key) {
@@ -2034,7 +2041,7 @@ class RemoteExecutionIT extends PlatformTestBase {
         held(s.admin().post(s.o() + "/agent-enrollments", "{\"workerName\":\"Nova\",\"agentName\":\"Maquina Nova\",\"expiresInMinutes\":15,\"remoteExecution\":true}"));
         held(s.admin().post(s.o() + "/remote-executions/" + runningExecution + "/attempts", "{\"agentId\":\"" + m2.agent() + "\"}"));
         held(s.admin().post(s.o() + "/workspaces", "{\"name\":\"Ambiente novo\"}"));
-        held(put(s.admin(), s.o() + "/automations/" + s.automation() + "/runtime-requirements", "{\"source\":\"PACKAGE\",\"expectedRevision\":1}"));
+        held(put(s.admin(), s.o() + "/automation-versions/" + s.version() + "/runtime-requirements", "{\"items\":[],\"expectedRevision\":1}"));
         assertThat(counts(org)).as("nada novo gravado").isEqualTo(before);
         // ---- o banco reconfere (papeis reais): trabalho novo e pareamento com codigo de antes do bloqueio
         assertThat(as("nekkora_platform", org, "INSERT INTO remote_executions (organization_id, workspace_id, automation_id, automation_version_id, "

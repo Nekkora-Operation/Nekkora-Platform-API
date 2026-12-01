@@ -86,43 +86,32 @@ class RuntimeRequirementsIT extends PlatformTestBase {
                 + "SELECT '" + o.id() + "', '" + ws + "', '" + m + "', role_id, 2, 1, '" + o.adminMembership() + "' FROM roles WHERE code = '" + role + "'");
     }
 
+    /** AMBIENTE-PYTHON-002 (077): a rota da automacao continua lendo, mas nao grava mais: a declaracao e por versao. */
     @Test
-    void declararCriaRevisoesComAutoriaESoNomeIgualVersaoEntra() throws Exception {
+    void aRotaDaAutomacaoLeADeclaracaoAntigaENaoGravaMais() throws Exception {
         Ctx c = setup();
-        // ninguem declarou; a automacao nao tem versao publicada
         JsonNode v = JSON.readTree(c.admin().get(c.path()).body());
         assertThat(v.get("declared").isNull()).isTrue();
         assertThat(v.get("published").isNull()).isTrue();
         assertThat(v.get("effective").toString()).isEqualTo("{\"dependencies\":[],\"conflicts\":[],\"resolved\":true}");
-
-        // texto: lido estaticamente; repetida e usada uma vez; a ordem e a do texto
-        String good = "requests==2.32.3\n# planilhas\npandas [excel] == 2.2.2\nRequests==2.32.3\n";
-        BrowserClient.Response r = put(c.admin(), c.path(), "{\"source\":\"TEXT\",\"text\":" + text(good) + "}");
-        assertThat(r.status()).as(r.body()).isEqualTo(201);
-        JsonNode d = JSON.readTree(r.body()).get("declared");
+        // uma declaracao de antes da 077, como esta no banco: lida como sempre
+        assertThat(asPlatform(c.org().id(), "INSERT INTO automation_runtime_requirements (automation_id, revision_number, organization_id, workspace_id, source, "
+                + "dependencies, content_sha256, declared_by_membership_id) VALUES ('" + c.automation() + "', 1, '" + c.org().id() + "', '" + c.workspace()
+                + "', 3, '[\"requests==2.32.3\",\"pandas[excel]==2.2.2\"]'::jsonb, repeat('a', 64), '" + c.org().adminMembership() + "')")).isEqualTo("OK");
+        JsonNode d = JSON.readTree(c.admin().get(c.path()).body()).get("declared");
         assertThat(d.get("revision").asInt()).isEqualTo(1);
         assertThat(d.get("source").asString()).isEqualTo("TEXT");
+        assertThat(d.get("scope").asString()).isEqualTo("AUTOMATION");
         assertThat(d.get("dependencies").toString()).isEqualTo("[\"requests==2.32.3\",\"pandas[excel]==2.2.2\"]");
-        assertThat(d.get("contentSha256").asString()).matches("[0-9a-f]{64}");
-        assertThat(JSON.readTree(r.body()).get("effective").get("dependencies").toString()).isEqualTo("[\"requests==2.32.3\",\"pandas[excel]==2.2.2\"]");
-        assertThat(value("SELECT declared_by_membership_id || '|' || source || '|' || workspace_id FROM automation_runtime_requirements WHERE automation_id = '"
-                + c.automation() + "' AND revision_number = 1")).isEqualTo(c.org().adminMembership() + "|3|" + c.workspace());
-        assertThat(value("SELECT count(*) FROM automation_admin_events WHERE automation_id = '" + c.automation() + "' AND act = 10 AND actor_membership_id = '"
-                + c.org().adminMembership() + "'")).isEqualTo("1");
-
-        // outra declaracao cria a revisao seguinte; a anterior fica
-        BrowserClient.Response none = put(c.admin(), c.path(), "{\"source\":\"NONE_CONFIRMED\",\"expectedRevision\":1}");
-        assertThat(none.status()).as(none.body()).isEqualTo(201);
-        assertThat(JSON.readTree(none.body()).get("declared").get("revision").asInt()).isEqualTo(2);
-        assertThat(JSON.readTree(none.body()).get("declared").get("dependencies").toString()).isEqualTo("[]");
-        assertThat(value("SELECT count(*) FROM automation_runtime_requirements WHERE automation_id = '" + c.automation() + "'")).isEqualTo("2");
-        assertThat(value("SELECT dependencies::text FROM automation_runtime_requirements WHERE automation_id = '" + c.automation() + "' AND revision_number = 1"))
-                .contains("requests==2.32.3");
-        // arquivo enviado (o conteudo do requirements.txt) e "so as do pacote"
-        assertThat(put(c.admin(), c.path(), "{\"source\":\"FILE\",\"text\":" + text("idna==3.7\r\n") + ",\"expectedRevision\":2}").status()).isEqualTo(201);
-        assertThat(put(c.admin(), c.path(), "{\"source\":\"PACKAGE\",\"expectedRevision\":3}").status()).isEqualTo(201);
-        assertThat(JSON.readTree(c.admin().get(c.path()).body()).get("declared").get("source").asString()).isEqualTo("PACKAGE");
-        assertThat(value("SELECT count(*) FROM automation_admin_events WHERE automation_id = '" + c.automation() + "' AND act = 10")).isEqualTo("4");
+        // gravar pela rota da automacao: recusado com o motivo, para qualquer origem; nada e escrito
+        for (String body : new String[] {"{\"source\":\"TEXT\",\"text\":" + text("idna==3.7\n") + ",\"expectedRevision\":1}",
+                "{\"source\":\"PACKAGE\",\"expectedRevision\":1}", "{\"source\":\"NONE_CONFIRMED\"}"}) {
+            BrowserClient.Response r = put(c.admin(), c.path(), body);
+            assertThat(r.status()).isEqualTo(409);
+            assertThat(r.body()).isEqualTo("{\"error\":\"conflict\",\"reason\":\"runtime_requirements_by_version\"}");
+        }
+        assertThat(value("SELECT count(*) FROM automation_runtime_requirements WHERE automation_id = '" + c.automation() + "'")).isEqualTo("1");
+        assertThat(value("SELECT count(*) FROM automation_admin_events WHERE automation_id = '" + c.automation() + "' AND act = 10")).isEqualTo("0");
     }
 
     @Test
@@ -141,38 +130,15 @@ class RuntimeRequirementsIT extends PlatformTestBase {
         assertThat(kinds.toString()).isEqualTo("{1=EXACT, 2=NO_VERSION!, 3=RANGE!, 4=INCLUDE!, 5=REMOTE!, 6=HASH!, 7=MARKER!}");
         // a analise nao grava nada
         assertThat(value("SELECT count(*) FROM automation_runtime_requirements WHERE automation_id = '" + c.automation() + "'")).isEqualTo("0");
-        // declarar o mesmo texto: recusado inteiro, com o motivo; nenhuma versao e inventada, nada parcial e gravado
-        for (String source : new String[] {"TEXT", "FILE"}) {
-            BrowserClient.Response r = put(c.admin(), c.path(), "{\"source\":\"" + source + "\",\"text\":" + text(bad) + "}");
-            assertThat(r.status()).isEqualTo(409);
-            assertThat(r.body()).isEqualTo("{\"error\":\"conflict\",\"reason\":\"runtime_requirements_unresolved\"}");
-        }
-        // a mesma biblioteca com duas versoes no texto: conflito, tambem recusa
-        assertThat(put(c.admin(), c.path(), "{\"source\":\"TEXT\",\"text\":" + text("requests==2.32.3\nrequests==2.31.0\n") + "}").status()).isEqualTo(409);
-        assertThat(value("SELECT count(*) FROM automation_runtime_requirements WHERE automation_id = '" + c.automation() + "'")).isEqualTo("0");
-        assertThat(value("SELECT count(*) FROM automation_admin_events WHERE automation_id = '" + c.automation() + "' AND act = 10")).isEqualTo("0");
-        // pedidos malformados
-        String[] invalid = {"{}", "{\"source\":\"PIP\"}", "{\"source\":\"TEXT\"}", "{\"source\":\"PACKAGE\",\"text\":\"requests==2.32.3\"}",
-                "{\"source\":\"NONE_CONFIRMED\",\"text\":\"\"}", "{\"source\":\"TEXT\",\"text\":" + text("x".repeat(262145)) + "}"};
-        for (String body : invalid) {
-            assertThat(put(c.admin(), c.path(), body).status()).as(body.length() > 80 ? "texto grande demais" : body).isEqualTo(400);
-        }
         assertThat(c.admin().post(c.path() + "/analysis", "{}").status()).isEqualTo(400);
-        // texto vazio (so comentarios) com TEXT e uma declaracao valida: nada acrescentado
-        assertThat(put(c.admin(), c.path(), "{\"source\":\"TEXT\",\"text\":" + text("# nada\n") + "}").status()).isEqualTo(201);
     }
 
     @Test
     void revisaoVistaPermissoesIsolamentoEGuardasDoBanco() throws Exception {
         Ctx c = setup();
-        assertThat(put(c.admin(), c.path(), "{\"source\":\"TEXT\",\"text\":" + text("requests==2.32.3\n") + "}").status()).isEqualTo(201);
-        // quem viu "nenhuma" ou uma revisao antiga nao sobrescreve a declaracao de outra pessoa
-        for (String stale : new String[] {"{\"source\":\"PACKAGE\"}", "{\"source\":\"PACKAGE\",\"expectedRevision\":7}"}) {
-            BrowserClient.Response r = put(c.admin(), c.path(), stale);
-            assertThat(r.status()).isEqualTo(409);
-            assertThat(r.body()).isEqualTo("{\"error\":\"conflict\",\"reason\":\"runtime_requirements_changed\"}");
-        }
-        assertThat(value("SELECT count(*) FROM automation_runtime_requirements WHERE automation_id = '" + c.automation() + "'")).isEqualTo("1");
+        assertThat(asPlatform(c.org().id(), "INSERT INTO automation_runtime_requirements (automation_id, revision_number, organization_id, workspace_id, source, "
+                + "dependencies, content_sha256, declared_by_membership_id) VALUES ('" + c.automation() + "', 1, '" + c.org().id() + "', '" + c.workspace()
+                + "', 3, '[\"requests==2.32.3\"]'::jsonb, repeat('a', 64), '" + c.org().adminMembership() + "')")).isEqualTo("OK");
 
         // OPERATOR e VIEWER leem (automation.read) e nao declaram nem analisam (automation.manage)
         for (String role : new String[] {"OPERATOR", "VIEWER"}) {

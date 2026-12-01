@@ -2,6 +2,17 @@
   "_": "Vetores comuns da leitura estatica de requirements.txt. Copia IDENTICA em Nekkora-Platform-API (api/nekkora-platform/src/test/resources) e em Nekkora-Agent-Client (src/test/resources). As duas implementacoes (RequirementsText na API, RequirementsFile no Client) tem de dar exatamente estas situacoes. Mudou a regra, mudam as duas e este arquivo.",
   "vectors": [
     {
+      "name": "AMBIENTE-PYTHON-002 (L4): sequencias de separadores contam como um so (PEP 503)",
+      "text": "zope..interface==7.2\nZope_Interface==7.2\nfoo__bar==1.0\nfoo-bar==1.1\n",
+      "lines": [
+        { "number": 1, "kind": "EXACT", "dependency": "zope..interface==7.2" },
+        { "number": 2, "kind": "DUPLICATE", "dependency": null },
+        { "number": 3, "kind": "CONFLICT", "dependency": null },
+        { "number": 4, "kind": "CONFLICT", "dependency": null }
+      ],
+      "dependencies": ["zope..interface==7.2"]
+    },
+    {
       "name": "vazio e so comentarios",
       "text": "\n# so um comentario\n   \n   # outro\n",
       "lines": [],
