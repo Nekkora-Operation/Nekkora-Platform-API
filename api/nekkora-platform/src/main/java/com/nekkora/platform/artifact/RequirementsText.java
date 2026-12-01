@@ -197,9 +197,9 @@ public final class RequirementsText {
         return new Parsed(List.of(out), dependencies);
     }
 
-    /** Nome de distribuicao normalizado (PEP 503, como no validador do pacote): sem caixa, {@code _} e {@code .} viram {@code -}. */
+    /** Nome de distribuicao normalizado (PEP 503, como no validador do pacote): sem caixa, cada sequencia de {@code -}, {@code _} e {@code .} vira um {@code -} (AMBIENTE-PYTHON-002, L4). */
     public static String normalized(String name) {
-        return name.toLowerCase(Locale.ROOT).replace('_', '-').replace('.', '-');
+        return name.toLowerCase(Locale.ROOT).replaceAll("[-_.]+", "-");
     }
 
     /** A chave de uma dependencia {@code nome[extras]==versao}: o nome normalizado. */

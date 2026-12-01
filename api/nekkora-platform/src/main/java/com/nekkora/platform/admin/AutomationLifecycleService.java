@@ -438,13 +438,14 @@ public final class AutomationLifecycleService {
         UUID artifact = existing.orElseGet(() -> j.sql("""
                 INSERT INTO public.automation_artifacts (organization_id, workspace_id, automation_id, automation_version_id, sha256, size_bytes,
                     package_kind, fingerprint_rule, fingerprint, files_count, manifest_version, framework, execution_mode, declared_generator,
-                    storage_key, received_by_membership_id, python_requirement, dependencies, package_name, package_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) RETURNING artifact_id
+                    storage_key, received_by_membership_id, python_requirement, dependencies, package_name, package_version, requirements_file)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb) RETURNING artifact_id
                 """).param(org).param(workspace).param(automation).param(versionId).param(in.sha256()).param(in.sizeBytes())
                 .param((short) in.packageKind()).param(in.rule()).param(in.fingerprint()).param(in.filesCount()).param(in.manifestVersion())
                 .param(in.framework()).param(in.executionMode()).param(in.declaredGenerator()).param(in.sha256()).param(actor.membershipId())
                 .param(in.pythonRequirement()).param(in.dependencies() == null ? null : JSON.writeValueAsString(in.dependencies()))
-                .param(in.packageName()).param(in.packageVersion()).query(UUID.class).single());
+                .param(in.packageName()).param(in.packageVersion()).param(RuntimeRequirementsService.packageFileJson(in.requirementsFile()))
+                .query(UUID.class).single());
         ObjectNode patch = JSON.createObjectNode();
         patch.put("contract_version", 1);
         // Studio: main.py; externo: a entrada relativa declarada e conferida (030)

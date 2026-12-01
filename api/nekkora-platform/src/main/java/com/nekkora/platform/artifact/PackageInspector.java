@@ -91,7 +91,22 @@ public final class PackageInspector {
     /** Resultado da conferencia. {@code declaredGenerator}: procedencia DECLARADA no manifesto, nunca verificada. */
     public record Inspection(String sha256, long sizeBytes, String fingerprint, int filesCount, int ignoredFiles, String manifestVersion,
                              String framework, String executionMode, String declaredGenerator, int packageKind, String rule, String entry,
-                             String pythonRequirement, List<String> dependencies, String packageName, String packageVersion) {
+                             String pythonRequirement, List<String> dependencies, String packageName, String packageVersion,
+                             PackageRequirements requirementsFile) {
+        /** Sem a leitura do requirements.txt (AMBIENTE-PYTHON-002): ela e acrescentada por {@link #withRequirements}. */
+        public Inspection(String sha256, long sizeBytes, String fingerprint, int filesCount, int ignoredFiles, String manifestVersion, String framework,
+                          String executionMode, String declaredGenerator, int packageKind, String rule, String entry, String pythonRequirement,
+                          List<String> dependencies, String packageName, String packageVersion) {
+            this(sha256, sizeBytes, fingerprint, filesCount, ignoredFiles, manifestVersion, framework, executionMode, declaredGenerator, packageKind, rule,
+                    entry, pythonRequirement, dependencies, packageName, packageVersion, null);
+        }
+
+        /** A mesma conferencia com o {@code requirements.txt} da raiz lido. */
+        Inspection withRequirements(PackageRequirements r) {
+            return new Inspection(sha256, sizeBytes, fingerprint, filesCount, ignoredFiles, manifestVersion, framework, executionMode, declaredGenerator,
+                    packageKind, rule, entry, pythonRequirement, dependencies, packageName, packageVersion, r);
+        }
+
         /** Pacote do formato Studio (tipo 1, regra /1). */
         Inspection(String sha256, long sizeBytes, String fingerprint, int filesCount, int ignoredFiles, String manifestVersion, String framework,
                    String executionMode, String declaredGenerator) {
@@ -185,7 +200,8 @@ public final class PackageInspector {
         if (generator != null && !GENERATOR.matcher(generator).matches()) {
             generator = null; // texto fora do formato nao e guardado
         }
-        return new Inspection(hex(sha256(zip)), zip.length, fingerprint, declared.size(), ignored, version, framework, mode, generator);
+        return new Inspection(hex(sha256(zip)), zip.length, fingerprint, declared.size(), ignored, version, framework, mode, generator)
+                .withRequirements(PackageRequirements.read(files, declared.keySet()));
     }
 
     /** Hash de um arquivo como o gerador do Studio e o Agent calculam: texto UTF-8 com CRLF trocado por LF; senao os bytes. */
@@ -278,7 +294,7 @@ public final class PackageInspector {
             if (dm == null || !dm.matches()) {
                 throw new Rejected("dependencia_sem_versao_exata");
             }
-            if (!seen.add(dm.group(1).toLowerCase(java.util.Locale.ROOT).replace('_', '-').replace('.', '-'))) {
+            if (!seen.add(RequirementsText.normalized(dm.group(1)))) {
                 throw new Rejected("dependencia_repetida");
             }
             dependencies.add(d.asString());
@@ -320,7 +336,7 @@ public final class PackageInspector {
             generator = null;
         }
         return new Inspection(hex(sha256(zip)), zip.length, fingerprint, declared.size(), ignored, version, null, null, generator, 2, EXTERNAL_RULE, entry,
-                python, List.copyOf(dependencies), name, pkgVersion);
+                python, List.copyOf(dependencies), name, pkgVersion).withRequirements(PackageRequirements.read(files, declared.keySet()));
     }
 
     /** Impressao do pacote externo: mesmo algoritmo da /1, texto canonico com a regra e o tipo PROPRIOS. */
