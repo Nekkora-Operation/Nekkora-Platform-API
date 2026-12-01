@@ -265,6 +265,17 @@ public enum ApiError {
     MANAGED_ENVIRONMENT_REPORT_CONFLICT(HttpStatus.CONFLICT, "conflict", "managed_environment_report_conflict"),
     /** D7: o registro do preparo foi removido depois de 30 dias. */
     MANAGED_ENVIRONMENT_LOG_EXPIRED(HttpStatus.GONE, "gone", "managed_environment_log_expired"),
+    /** AGENDAMENTO-001: a chave dos agendamentos esta desligada (as rotas nao existem). */
+    SCHEDULES_UNAVAILABLE(HttpStatus.NOT_FOUND, "not_found", "schedules_unavailable"),
+    /** AGENDAMENTO-001: a configuracao do agendamento tem problemas (a previa diz quais, campo a campo); nada foi gravado. */
+    SCHEDULE_INVALID(HttpStatus.BAD_REQUEST, "invalid_request", "schedule_invalid"),
+    /**
+     * AGENDAMENTO-001: o agendamento nao pode ficar ativo agora (falta autorizacao, maquina, Python, aceite, licenca; o
+     * responsavel perdeu a autorizacao; o Python ou o aceite mudou e pede revisao). A previa diz o que falta; nada foi gravado.
+     */
+    SCHEDULE_NOT_ACTIVATABLE(HttpStatus.CONFLICT, "conflict", "schedule_not_activatable"),
+    /** AGENDAMENTO-001: outra pessoa alterou o agendamento enquanto voce editava (revisao esperada diferente); nada foi gravado. */
+    SCHEDULE_CHANGED(HttpStatus.CONFLICT, "conflict", "schedule_changed"),
     /** Canal da maquina: lote de registros com buraco na sequencia, linha repetida com outro conteudo, ou envio ja fechado. */
     REMOTE_LOG_CONFLICT(HttpStatus.CONFLICT, "conflict", "remote_log_conflict"),
     /** Canal da maquina: o lote faria a tentativa passar do limite total de registros. */

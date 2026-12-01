@@ -86,6 +86,16 @@ nekkora:
   managed-environment:
     enabled: ${NEKKORA_AMBIENTE_GERENCIADO:false}
     resolution-answer-seconds: ${NEKKORA_AMBIENTE_GERENCIADO_RESOLUCAO_SEGUNDOS:600}
+  # AGENDAMENTO-001: Agendamentos de execucoes remotas. DESLIGADO por padrao: desligado, as rotas respondem 404
+  # (schedules_unavailable), a tela nao mostra "Agendamentos" e o ciclo NAO existe. So vale com a execucao remota ligada.
+  # cycle-seconds: de quanto em quanto tempo o ciclo procura ocorrencias vencidas (5 a 300; D5: 15); tolerance-seconds: atraso
+  # maximo do processamento normal (D5: 60; fora disso a ocorrencia e "horario perdido"); offer-minutes: ate quanto DEPOIS DO
+  # HORARIO PREVISTO a maquina pode buscar a oferta (D5: 5; depois disso a tentativa expira e nao e oferecida)
+  schedules:
+    enabled: ${NEKKORA_AGENDAMENTOS:false}
+    cycle-seconds: ${NEKKORA_AGENDAMENTOS_CICLO_SEGUNDOS:15}
+    tolerance-seconds: ${NEKKORA_AGENDAMENTOS_TOLERANCIA_SEGUNDOS:60}
+    offer-minutes: ${NEKKORA_AGENDAMENTOS_OFERTA_MINUTOS:5}
   remote-execution:
     enabled: ${NEKKORA_EXECUCAO_REMOTA:false}
     # T02: quanto tempo a tentativa espera a maquina receber antes de expirar (ponto de partida de laboratorio)
