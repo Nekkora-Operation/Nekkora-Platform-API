@@ -322,6 +322,9 @@ class CatalogDemandIT extends PlatformTestBase {
         assertThat(acts).containsExactly("SUBMITTED", "REVIEW_STARTED", "CLOSED");
         assertThat(d.get("events").get(1).get("actor").isNull()).as("ato da Nekkora sem pessoa da organizacao").isTrue();
         assertThat(d.toString()).as("trilha do procedimento nao exposta").doesNotContain("CS-E1-1").doesNotContain("Atendimento (teste)");
+        // ato repetido sem mudanca de situacao nao entra na trilha (achado do laboratorio: encerrar duas vezes)
+        assertThatThrownBy(() -> asMigrator("INSERT INTO demand_events (organization_id, demand_id, act, authorized_by, ticket, correlation_id) VALUES ('"
+                + o.id() + "', '" + demand + "', 4, 'Atendimento (teste)', 'CS-E1-2', gen_random_uuid())")).isInstanceOf(RuntimeException.class);
         // o migrador nao cancela (ato da organizacao) e nada reabre
         assertThatThrownBy(() -> asMigrator("UPDATE demands SET state = 2 WHERE demand_id = '" + demand + "'")).isInstanceOf(RuntimeException.class);
         assertError(a.post(base + "/demands/" + demand + "/cancel", null), 409, "conflict", "demand_closed");

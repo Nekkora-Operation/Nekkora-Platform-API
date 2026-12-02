@@ -130,9 +130,17 @@ analisar)
     [ $# -eq 3 ] && [[ "$1" =~ $UUID_RE ]] || falha "uso: catalogo.sh analisar <demanda> <quem autorizou> <chamado>"
     texto "quem autorizou" "$2" 3 200; texto chamado "$3" 3 200
     mig -v d="$1" -v quem="$2" -v chamado="$3" <<'SQL'
-UPDATE public.demands SET state = 2 WHERE demand_id = :'d' AND state = 1 RETURNING 'em analise ' || demand_id;
-INSERT INTO public.demand_events (organization_id, demand_id, act, authorized_by, ticket, correlation_id)
-SELECT organization_id, demand_id, 2, :'quem', :'chamado', gen_random_uuid() FROM public.demands WHERE demand_id = :'d';
+-- o evento so nasce se a situacao mudou agora; sem mudanca (inexistente ou fora de RECEBIDA): erro, nada gravado
+WITH u AS (UPDATE public.demands SET state = 2 WHERE demand_id = :'d' AND state = 1 RETURNING organization_id, demand_id),
+     e AS (INSERT INTO public.demand_events (organization_id, demand_id, act, authorized_by, ticket, correlation_id)
+           SELECT organization_id, demand_id, 2, :'quem', :'chamado', gen_random_uuid() FROM u RETURNING demand_id)
+SELECT count(*) AS n FROM e \gset
+\if :n
+\echo em analise :d
+\else
+\echo ERRO: a demanda nao existe ou nao esta RECEBIDA; nada foi gravado
+SELECT 1/0;
+\endif
 SQL
     registrar "analisar demanda=$1 chamado=$3"
     ;;
@@ -140,9 +148,16 @@ encerrar)
     [ $# -eq 4 ] && [[ "$1" =~ $UUID_RE ]] || falha "uso: catalogo.sh encerrar <demanda> <quem autorizou> <chamado> <nota>"
     texto "quem autorizou" "$2" 3 200; texto chamado "$3" 3 200; texto nota "$4" 10 1000
     mig -v d="$1" -v quem="$2" -v chamado="$3" -v nota="$4" <<'SQL'
-UPDATE public.demands SET state = 4, closing_note = :'nota' WHERE demand_id = :'d' AND state IN (1, 2) RETURNING 'encerrada ' || demand_id;
-INSERT INTO public.demand_events (organization_id, demand_id, act, authorized_by, ticket, correlation_id)
-SELECT organization_id, demand_id, 4, :'quem', :'chamado', gen_random_uuid() FROM public.demands WHERE demand_id = :'d';
+WITH u AS (UPDATE public.demands SET state = 4, closing_note = :'nota' WHERE demand_id = :'d' AND state IN (1, 2) RETURNING organization_id, demand_id),
+     e AS (INSERT INTO public.demand_events (organization_id, demand_id, act, authorized_by, ticket, correlation_id)
+           SELECT organization_id, demand_id, 4, :'quem', :'chamado', gen_random_uuid() FROM u RETURNING demand_id)
+SELECT count(*) AS n FROM e \gset
+\if :n
+\echo encerrada :d
+\else
+\echo ERRO: a demanda nao existe ou ja foi cancelada ou encerrada; nada foi gravado
+SELECT 1/0;
+\endif
 SQL
     registrar "encerrar demanda=$1 chamado=$3"
     ;;

@@ -188,6 +188,10 @@ BEGIN
        OR (NEW.act = 4 AND v_state <> 4) THEN
         RAISE EXCEPTION 'evento fora da situacao da demanda' USING ERRCODE = '23514';
     END IF;
+    -- cada ato no maximo uma vez por demanda (um ato repetido sem mudanca de situacao nao entra na trilha)
+    IF EXISTS (SELECT 1 FROM public.demand_events e WHERE e.organization_id = NEW.organization_id AND e.demand_id = NEW.demand_id AND e.act = NEW.act) THEN
+        RAISE EXCEPTION 'ato ja registrado nesta demanda' USING ERRCODE = '23514';
+    END IF;
     RETURN NEW;
 END;
 $$;
