@@ -43,6 +43,8 @@ tags:
     description: 'Dependencias declaradas na Platform para uma automacao (PLATFORM-CLIENT-EXECUCAO-REMOTA-001, T01c; 045). Leitura estatica, com as mesmas regras do aplicativo; nada e instalado. Declarar nao muda o pacote publicado e nao autoriza execucao'
   - name: Execucao remota
     description: 'Solicitacao de execucao de uma versao publicada numa maquina habilitada (PLATFORM-CLIENT-EXECUCAO-REMOTA-001, T02; 046). Exige automation.execute, Worker autorizado no ambiente, maquina habilitada, nao pausada e compativel, e autorizacao vigente da versao para o Worker. Solicitar nao prova inicio'
+  - name: Agendamentos
+    description: 'AGENDAMENTO-001: agendamentos de execucoes remotas (uma vez, todos os dias, dias da semana), processados pela Platform com o navegador fechado, pelo mesmo caminho da solicitacao manual. Chave NEKKORA_AGENDAMENTOS, desligada por padrao (404 schedules_unavailable).'
   - name: Pedido de execucao
     description: 'Pedido duravel de uma pessoa para uma versao autorizada rodar num Agent (AGENT-PYTHON-001; 030). A maquina puxa pelo gateway e decide; entregar ou aceitar nao prova inicio; inicio e desfecho vem do supervisor da execucao ligada'
   - name: Portal externo
@@ -4654,6 +4656,259 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /api/v1/o/{org}/schedules/automations:
+    get:
+      tags: [Agendamentos]
+      operationId: listScheduleAutomations
+      summary: 'As automacoes da pagina Agendamentos, com contagens e a proxima ocorrencia'
+      description: >
+        AGENDAMENTO-001. As automacoes ativas dos ambientes em que a pessoa tem automation_schedule.read, inclusive as que ainda nao
+        tem agendamento. cannotCreate diz por que ainda nao da para criar (NO_PUBLISHED_VERSION, NO_ELIGIBLE_MACHINE). Busca por
+        nome (q, sem distincao de maiusculas) e filtro por ambiente. Chave desligada: 404 schedules_unavailable.
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - { name: workspaceId, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: 'Automacoes'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ScheduleAutomationSummary' } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/automations/{automation}/schedules:
+    get:
+      tags: [Agendamentos]
+      operationId: listAutomationSchedules
+      summary: 'Os agendamentos de uma automacao'
+      description: 'Exige automation_schedule.read no ambiente da automacao. Excluidos nao aparecem (o historico deles continua).'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: automation, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Agendamentos', content: { application/json: { schema: { $ref: '#/components/schemas/AutomationSchedules' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [Agendamentos]
+      operationId: createSchedule
+      summary: 'Cria um agendamento (quem cria fica responsavel)'
+      description: >
+        Exige automation_schedule.manage e automation.execute no ambiente e a confirmacao de identidade (403 step_up_required). A
+        configuracao e validada como na previa: qualquer problema -> 400 schedule_invalid e nada e gravado (a previa diz quais).
+        Nao instala dependencias nem autoriza ambientes: o Python escolhido e, no ambiente por execucao, o aceite vigente sao
+        guardados como referencias.
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: automation, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleInput' } } } }
+      responses:
+        '201': { description: 'Criado', content: { application/json: { schema: { $ref: '#/components/schemas/Schedule' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/automations/{automation}/schedules/preview:
+    post:
+      tags: [Agendamentos]
+      operationId: previewSchedule
+      summary: 'Valida a configuracao e calcula a proxima ocorrencia, sem gravar'
+      description: >
+        Exige automation_schedule.manage e automation.execute no ambiente (sem confirmacao de identidade: nada e gravado). A API e
+        a autoridade do calculo (fuso IANA; horario inexistente na mudanca de horario e pulado; repetido, a primeira
+        correspondencia). problems: por campo do formulario; warnings: o que impediria uma ocorrencia agora mas nao o agendamento.
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: automation, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleInput' } } } }
+      responses:
+        '200': { description: 'Previa', content: { application/json: { schema: { $ref: '#/components/schemas/SchedulePreview' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/schedules/{schedule}:
+    get:
+      tags: [Agendamentos]
+      operationId: getSchedule
+      summary: 'Um agendamento'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Agendamento', content: { application/json: { schema: { $ref: '#/components/schemas/Schedule' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      tags: [Agendamentos]
+      operationId: updateSchedule
+      summary: 'Edita um agendamento (nova revisao; so as proximas ocorrencias)'
+      description: >
+        Exige as permissoes de gestao e a confirmacao de identidade. expectedRevision obrigatorio: outra revisao -> 409
+        schedule_changed (nada gravado). A situacao e o responsavel NAO mudam (assumir a responsabilidade e outra acao). Ativo
+        continua ativo com a proxima ocorrencia da configuracao nova. O historico guarda a configuracao de cada ocorrencia.
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleInput' } } } }
+      responses:
+        '200': { description: 'Editado', content: { application/json: { schema: { $ref: '#/components/schemas/Schedule' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [Agendamentos]
+      operationId: deleteSchedule
+      summary: 'Exclui um agendamento (nenhuma ocorrencia futura; o historico continua)'
+      description: 'Exige as permissoes de gestao e a confirmacao de identidade. A execucao ja solicitada NAO e cancelada (cancelar usa o fluxo da execucao).'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: 'Excluido' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/schedules/{schedule}/pause:
+    post:
+      tags: [Agendamentos]
+      operationId: pauseSchedule
+      summary: 'Pausa: nenhuma solicitacao nova depois da confirmacao'
+      description: 'Exige as permissoes de gestao e a confirmacao de identidade. A execucao ja solicitada NAO e cancelada. Nao muda o responsavel.'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Pausado', content: { application/json: { schema: { $ref: '#/components/schemas/Schedule' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/schedules/{schedule}/resume:
+    post:
+      tags: [Agendamentos]
+      operationId: resumeSchedule
+      summary: 'Reativa: a proxima ocorrencia FUTURA, sem recuperar as anteriores'
+      description: >
+        Exige as permissoes de gestao e a confirmacao de identidade. A configuracao vigente e conferida de novo, inclusive o
+        responsavel e as referencias do Python e do aceite: qualquer falta -> 409 schedule_not_activatable (a previa diz o que).
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Ativo', content: { application/json: { schema: { $ref: '#/components/schemas/Schedule' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/schedules/{schedule}/take-responsibility:
+    post:
+      tags: [Agendamentos]
+      operationId: takeScheduleResponsibility
+      summary: 'Assume a responsabilidade pelas execucoes do agendamento'
+      description: 'Exige as permissoes de gestao e a confirmacao de identidade. So por esta acao explicita (editar, pausar ou excluir nao transferem). Nao reativa.'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Responsavel trocado', content: { application/json: { schema: { $ref: '#/components/schemas/Schedule' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/schedules/{schedule}/occurrences:
+    get:
+      tags: [Agendamentos]
+      operationId: listScheduleOccurrences
+      summary: 'Historico das ocorrencias (mais recentes primeiro)'
+      description: 'Exige automation_schedule.read. before: o cursor (nextBefore da pagina anterior).'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: before, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: 'Ocorrencias', content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleOccurrencePage' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/schedules/{schedule}/events:
+    get:
+      tags: [Agendamentos]
+      operationId: listScheduleEvents
+      summary: 'A trilha do agendamento (atos das pessoas e do agendador)'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: schedule, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: 'Trilha'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ScheduleEvent' } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
 components:
   securitySchemes:
     sessionCookie:
@@ -4749,7 +5004,7 @@ components:
     Error:
       type: object
       required: [error]
-      properties: { error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, already_member, account_exists, account_unavailable, rate_limited, internal_error, service_unavailable, unsupported_contract, gone] }, reason: { type: string, enum: [workspace_name_taken, step_up_required, worker_limit_reached, license_already_assigned, automation_already_licensed, license_not_valid, license_automation_archived, license_ended, license_period_overlaps, license_period_already_ended, license_model_unchanged, license_preview_changed, license_required, license_expired, run_not_covered, capacity_pending_limit_reached, license_not_assigned, license_transfer_same_automation, license_transfer_work_in_progress, organization_responsible_not_found, organization_responsible_is_client, previous_agent_session_has_outcome, previous_agent_session_already_reconciled, license_transfer_requester_not_admin, remote_execution_unavailable, runtime_requirements_unresolved, runtime_requirements_changed, runtime_requirements_conflict, runtime_requirements_by_version, remote_authorization_missing, remote_authorization_revoked, remote_authorization_expired, remote_machine_not_enabled, remote_machine_paused, remote_machine_incompatible, remote_machine_busy, remote_machine_unconfirmed, remote_machine_finishing, remote_previous_processes_pending, remote_previous_result_unconfirmed, remote_attempt_not_unconfirmed, remote_attempt_already_reconciled, remote_requirements_not_declared, remote_requirements_conflict, remote_package_not_supported, remote_package_not_registered, remote_python_not_selected, remote_python_not_in_inventory, remote_dependency_check_too_soon, remote_dependency_check_closed, remote_result_unavailable, remote_attempt_not_finished, remote_attempt_already_finished, remote_execution_cancel_requested, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken, organization_creation_client_profile, organization_creation_requires_request, empty_organization_limit_reached, organization_request_not_available, organization_request_not_pending, organization_request_own, organization_request_approver_without_identity, organization_request_responsible_not_eligible, organization_not_responsible, organization_work_in_progress, organization_blocked_by_nekkora, organization_state_conflict, license_unavailable, activation_worker_not_in_workspace, activation_automation_inactive, activation_without_workers, activation_renewal_not_applicable, client_invitation_internal_member, client_invitation_legacy_account, client_invitation_other_client, client_grant_exists, client_scope_unavailable, client_grant_widening_requires_request, organization_held, managed_environment_unavailable, managed_environment_machine_incompatible, managed_environment_base_not_installation, managed_environment_resolution_pending, managed_environment_resolution_not_current, managed_environment_lock_changed, managed_environment_not_authorized, managed_environment_changed, managed_environment_log_expired], description: 'PLATFORM-V2-001: motivo opcional de um codigo conhecido (conflict: workspace_name_taken, worker_limit_reached, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken; forbidden: step_up_required). 075 (LICENCIAMENTO-002): forbidden + organization_held = organizacao bloqueada pela Nekkora; nada novo foi feito, a leitura continua, procure o suporte. Cliente que nao o conhece trata o codigo como sempre' } }
+      properties: { error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, already_member, account_exists, account_unavailable, rate_limited, internal_error, service_unavailable, unsupported_contract, gone] }, reason: { type: string, enum: [workspace_name_taken, step_up_required, worker_limit_reached, license_already_assigned, automation_already_licensed, license_not_valid, license_automation_archived, license_ended, license_period_overlaps, license_period_already_ended, license_model_unchanged, license_preview_changed, license_required, license_expired, run_not_covered, capacity_pending_limit_reached, license_not_assigned, license_transfer_same_automation, license_transfer_work_in_progress, organization_responsible_not_found, organization_responsible_is_client, previous_agent_session_has_outcome, previous_agent_session_already_reconciled, license_transfer_requester_not_admin, remote_execution_unavailable, runtime_requirements_unresolved, runtime_requirements_changed, runtime_requirements_conflict, runtime_requirements_by_version, remote_authorization_missing, remote_authorization_revoked, remote_authorization_expired, remote_machine_not_enabled, remote_machine_paused, remote_machine_incompatible, remote_machine_busy, remote_machine_unconfirmed, remote_machine_finishing, remote_previous_processes_pending, remote_previous_result_unconfirmed, remote_attempt_not_unconfirmed, remote_attempt_already_reconciled, remote_requirements_not_declared, remote_requirements_conflict, remote_package_not_supported, remote_package_not_registered, remote_python_not_selected, remote_python_not_in_inventory, remote_dependency_check_too_soon, remote_dependency_check_closed, remote_result_unavailable, remote_attempt_not_finished, remote_attempt_already_finished, remote_execution_cancel_requested, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken, organization_creation_client_profile, organization_creation_requires_request, empty_organization_limit_reached, organization_request_not_available, organization_request_not_pending, organization_request_own, organization_request_approver_without_identity, organization_request_responsible_not_eligible, organization_not_responsible, organization_work_in_progress, organization_blocked_by_nekkora, organization_state_conflict, license_unavailable, activation_worker_not_in_workspace, activation_automation_inactive, activation_without_workers, activation_renewal_not_applicable, client_invitation_internal_member, client_invitation_legacy_account, client_invitation_other_client, client_grant_exists, client_scope_unavailable, client_grant_widening_requires_request, organization_held, managed_environment_unavailable, managed_environment_machine_incompatible, managed_environment_base_not_installation, managed_environment_resolution_pending, managed_environment_resolution_not_current, managed_environment_lock_changed, managed_environment_not_authorized, managed_environment_changed, managed_environment_log_expired, schedules_unavailable, schedule_invalid, schedule_not_activatable, schedule_changed], description: 'PLATFORM-V2-001: motivo opcional de um codigo conhecido (conflict: workspace_name_taken, worker_limit_reached, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken; forbidden: step_up_required). 075 (LICENCIAMENTO-002): forbidden + organization_held = organizacao bloqueada pela Nekkora; nada novo foi feito, a leitura continua, procure o suporte. Cliente que nao o conhece trata o codigo como sempre' } }
     WorkspacePermissionCode:
       description: 'Permissoes de workspace (14): podem aparecer em allWorkspaces e em atribuicoes de workspace. client_share.request (071): pedir compartilhamento com pessoa externa (WORKSPACE_ADMIN).'
       type: string
@@ -5502,6 +5757,7 @@ components:
         requestedAt: { type: string, format: date-time }
         startedAt: { type: [string, 'null'], format: date-time }
         endedAt: { type: [string, 'null'], format: date-time }
+        schedule: { $ref: '#/components/schemas/ActivityRef', description: 'AGENDAMENTO-001: so em remote vinda de um agendamento (ausente = pedida por uma pessoa)' }
     ActivityPage:
       type: object
       required: [items, nextCursor]
@@ -6042,6 +6298,7 @@ components:
         organizationHeldByNekkora: { type: boolean, description: '075 (LICENCIAMENTO-002): a organizacao esta bloqueada pela Nekkora. Operacoes e trabalho novos sao recusados com 403 organization_held; leitura, saida, cancelar, revogar e reconciliar continuam; o que ja comecou termina e entrega. Motivo e autor nao sao expostos: oriente a procurar o suporte. Ausente (API anterior): nao bloqueada.' }
         remoteExecutionAvailable: { type: boolean, description: 'RELEASE-2.2: se esta Platform aceita execucao remota (chave nekkora.remote-execution.enabled; padrao false). So indicacao para a tela; cada rota continua recusando com 409 remote_execution_unavailable. Ausente (API anterior): tratar como indisponivel.' }
         managedEnvironmentAvailable: { type: boolean, description: 'AMBIENTE-PYTHON-001: a chave NEKKORA_AMBIENTE_GERENCIADO ligada e a execucao remota disponivel. Ausente: indisponivel.' }
+        schedulesAvailable: { type: boolean, description: 'AGENDAMENTO-001: a chave NEKKORA_AGENDAMENTOS ligada e a execucao remota disponivel. So indicacao para a tela; cada rota decide (404 schedules_unavailable). Ausente: indisponivel.' }
     OrganizationLicenseModel:
       type: string
       enum: [legacy, licensed]
@@ -6459,6 +6716,16 @@ components:
         automationName: { type: string, description: 'Nome da automacao da solicitacao' }
         waitingForSlot: { type: boolean, description: 'PLATFORM-LICENCIAMENTO-001: a tentativa esta na fila e, neste instante, a organizacao (modelo por licenca) esta no limite tecnico de execucoes simultaneas: espera uma vaga. Capacidade, nao licenca.' }
         environmentMode: { type: string, enum: [PREPARED, MANAGED], description: 'AMBIENTE-PYTHON-001: PREPARED (padrao) usa o Python preparado da maquina; MANAGED cria um ambiente temporario por execucao com o lock aceito. Ausente (API anterior): PREPARED.' }
+        origin:
+          type: object
+          required: [kind, scheduleId, scheduleName, occurrenceId, scheduledFor]
+          description: 'AGENDAMENTO-001: so quando a solicitacao veio de um AGENDAMENTO (ausente = pedida por uma pessoa). Solicitacao do agendador: nao e um clique de quem e responsavel.'
+          properties:
+            kind: { type: string, enum: [SCHEDULE] }
+            scheduleId: { type: string, format: uuid }
+            scheduleName: { type: string }
+            occurrenceId: { type: string, format: uuid }
+            scheduledFor: { type: string, format: date-time }
         attempts:
           type: array
           items:
@@ -7116,3 +7383,155 @@ components:
               receivedAt: { type: string, format: date-time }
               purged: { type: boolean, description: 'Expurgado pela retencao do servidor: ficam a classificacao e os instantes; o conteudo da etapa vem nulo' }
         nextCursor: { type: [string, 'null'] }
+    ScheduleOccurrenceAt:
+      type: object
+      required: [at, localDateTime, timeZone, nonexistentLocalTime]
+      properties:
+        at: { type: string, format: date-time, description: 'O instante em UTC' }
+        localDateTime: { type: string, description: 'Data e horario locais (AAAA-MM-DDTHH:MM) no fuso timeZone' }
+        timeZone: { type: string, description: 'Fuso IANA do agendamento' }
+        nonexistentLocalTime: { type: boolean, description: 'O horario local nao existe neste dia (mudanca de horario): a ocorrencia sera pulada e registrada' }
+    ScheduleWeekday: { type: string, enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY] }
+    ScheduleInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, description: 'Obrigatorio (1 a 80)' }
+        automationVersionId: { type: string, format: uuid, description: 'Uma versao PUBLICADA especifica; publicar outra nao muda o agendamento' }
+        agentId: { type: string, format: uuid }
+        environmentMode: { type: string, enum: [PREPARED, MANAGED] }
+        recurrence: { type: string, enum: [ONCE, DAILY, WEEKLY] }
+        date: { type: [string, 'null'], format: date, description: 'So em ONCE' }
+        weekdays: { type: [array, 'null'], items: { $ref: '#/components/schemas/ScheduleWeekday' }, description: 'So em WEEKLY; pelo menos um' }
+        time: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        timeZone: { type: string, description: 'Identificador IANA (ex.: America/Sao_Paulo); deslocamento fixo e recusado' }
+        active: { type: [boolean, 'null'], description: 'So na criacao: situacao inicial (padrao: ativo)' }
+        expectedRevision: { type: [integer, 'null'], description: 'So na edicao (obrigatorio)' }
+    ScheduleProblem:
+      type: object
+      required: [field, code]
+      properties:
+        field: { type: string, enum: [body, name, recurrence, date, weekdays, time, timeZone, automationVersionId, agentId, environmentMode, python] }
+        code: { type: string, description: 'REQUIRED, INVALID, TOO_LONG, IN_PAST, NOT_PUBLISHED, NOT_ELIGIBLE, MANAGED_UNAVAILABLE, MANAGED_NOT_AUTHORIZED, MANAGED_STALE, REMOTE_EXECUTION_UNAVAILABLE, ORGANIZATION_HELD, LICENSE_REQUIRED, LICENSE_EXPIRED ou um item de missing da maquina (AUTHORIZATION_MISSING, PYTHON_NOT_SELECTED...)' }
+    SchedulePreview:
+      type: object
+      required: [valid, problems, warnings, nextOccurrence, versionNumber, agentName, pythonVersion, toleranceSeconds, offerMinutes]
+      properties:
+        valid: { type: boolean }
+        problems: { type: array, items: { $ref: '#/components/schemas/ScheduleProblem' } }
+        warnings: { type: array, items: { type: string }, description: 'Impedem uma ocorrencia AGORA, nao o agendamento (MACHINE_BUSY...)' }
+        nextOccurrence: { oneOf: [ { $ref: '#/components/schemas/ScheduleOccurrenceAt' }, { type: 'null' } ] }
+        versionNumber: { type: [integer, 'null'] }
+        agentName: { type: [string, 'null'] }
+        pythonVersion: { type: [string, 'null'] }
+        toleranceSeconds: { type: integer, description: 'D5: atraso maximo do processamento normal' }
+        offerMinutes: { type: integer, description: 'D5: ate quanto depois do horario previsto a maquina pode buscar a oferta; nao garante o inicio exato' }
+    ScheduleConfiguration:
+      type: object
+      required: [revision, recurrence, date, weekdays, time, timeZone, automationVersionId, versionNumber, agentId, agentName, environmentMode, pythonVersion, managedAuthorizationId, savedAt, savedByMembershipId, savedByName]
+      properties:
+        revision: { type: integer }
+        recurrence: { type: string, enum: [ONCE, DAILY, WEEKLY] }
+        date: { type: [string, 'null'], format: date }
+        weekdays: { type: [array, 'null'], items: { $ref: '#/components/schemas/ScheduleWeekday' } }
+        time: { type: string }
+        timeZone: { type: string }
+        automationVersionId: { type: string, format: uuid }
+        versionNumber: { type: integer }
+        agentId: { type: string, format: uuid }
+        agentName: { type: string }
+        environmentMode: { type: string, enum: [PREPARED, MANAGED] }
+        pythonVersion: { type: string }
+        managedAuthorizationId: { type: [string, 'null'], format: uuid }
+        savedAt: { type: string, format: date-time }
+        savedByMembershipId: { type: string, format: uuid }
+        savedByName: { type: string }
+    Schedule:
+      type: object
+      required: [scheduleId, workspaceId, automationId, name, state, pauseReason, pauseDetail, responsible, configuration, nextOccurrence, review, createdAt, updatedAt, canManage]
+      properties:
+        scheduleId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid }
+        automationId: { type: string, format: uuid }
+        name: { type: string }
+        state: { type: string, enum: [ACTIVE, PAUSED, ENDED, DELETED] }
+        pauseReason: { type: [string, 'null'], enum: [PERSON, RESPONSIBLE_UNAUTHORIZED, REVIEW_REQUIRED, null], description: 'RESPONSIBLE_UNAUTHORIZED e REVIEW_REQUIRED sao pausas automaticas: outra pessoa autorizada assume e/ou revisa e reativa explicitamente' }
+        pauseDetail: { type: [string, 'null'] }
+        responsible:
+          type: object
+          required: [membershipId, displayName, since, authorized]
+          properties:
+            membershipId: { type: string, format: uuid }
+            displayName: { type: string }
+            since: { type: string, format: date-time }
+            authorized: { type: boolean, description: 'Ainda tem as duas permissoes no ambiente e vinculo ativo' }
+        configuration: { $ref: '#/components/schemas/ScheduleConfiguration' }
+        nextOccurrence: { oneOf: [ { $ref: '#/components/schemas/ScheduleOccurrenceAt' }, { type: 'null' } ] }
+        review: { type: array, items: { type: string, enum: [PYTHON_CHANGED, ACCEPTANCE_CHANGED] }, description: 'D7: o Python ou o aceite mudou desde que a configuracao foi salva; o disparo esta impedido ate alguem revisar e salvar' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        canManage: { type: boolean, description: 'Quem esta lendo pode gerenciar (so indicacao; cada rota decide)' }
+    AutomationSchedules:
+      type: object
+      required: [automationId, automationName, workspaceId, workspaceName, canManage, cannotCreate, items]
+      properties:
+        automationId: { type: string, format: uuid }
+        automationName: { type: string }
+        workspaceId: { type: string, format: uuid }
+        workspaceName: { type: string }
+        canManage: { type: boolean }
+        cannotCreate: { type: array, items: { type: string, enum: [NO_PUBLISHED_VERSION, NO_ELIGIBLE_MACHINE] } }
+        items: { type: array, items: { $ref: '#/components/schemas/Schedule' } }
+    ScheduleAutomationSummary:
+      type: object
+      required: [automationId, automationName, workspaceId, workspaceName, active, paused, nextOccurrence, canManage, cannotCreate]
+      properties:
+        automationId: { type: string, format: uuid }
+        automationName: { type: string }
+        workspaceId: { type: string, format: uuid }
+        workspaceName: { type: string }
+        active: { type: integer }
+        paused: { type: integer }
+        nextOccurrence: { oneOf: [ { $ref: '#/components/schemas/ScheduleOccurrenceAt' }, { type: 'null' } ] }
+        canManage: { type: boolean }
+        cannotCreate: { type: array, items: { type: string, enum: [NO_PUBLISHED_VERSION, NO_ELIGIBLE_MACHINE] } }
+    ScheduleOccurrence:
+      type: object
+      required: [occurrenceId, scheduledFor, timeZone, localDateTime, processedAt, outcome, reason, detail, execution, revision, versionNumber, agentName, environmentMode, responsibleMembershipId]
+      properties:
+        occurrenceId: { type: string, format: uuid }
+        scheduledFor: { type: string, format: date-time }
+        timeZone: { type: string }
+        localDateTime: { type: string }
+        processedAt: { type: string, format: date-time, description: 'Quando a Platform tratou a ocorrencia' }
+        outcome: { type: string, enum: [REQUESTED, NOT_STARTED], description: 'REQUESTED = solicitacao criada (nao e "execucao concluida": o andamento esta em execution.state)' }
+        reason: { type: [string, 'null'], description: 'NOT_STARTED: MISSED, OVERLAP, NONEXISTENT_LOCAL_TIME, RESPONSIBLE_UNAUTHORIZED, ORGANIZATION_HELD, PYTHON_CHANGED, ACCEPTANCE_CHANGED, CONDITIONS_CHANGED ou o motivo da recusa da solicitacao (REMOTE_MACHINE_BUSY, LICENSE_REQUIRED, REMOTE_AUTHORIZATION_MISSING...)' }
+        detail: { type: [string, 'null'] }
+        execution:
+          type: [object, 'null']
+          required: [remoteExecutionId, state]
+          properties:
+            remoteExecutionId: { type: string, format: uuid }
+            state: { $ref: '#/components/schemas/RemoteAttemptState' }
+        revision: { type: integer }
+        versionNumber: { type: integer }
+        agentName: { type: string }
+        environmentMode: { type: string, enum: [PREPARED, MANAGED] }
+        responsibleMembershipId: { type: string, format: uuid }
+    ScheduleOccurrencePage:
+      type: object
+      required: [items, nextBefore]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ScheduleOccurrence' } }
+        nextBefore: { type: [string, 'null'], format: date-time }
+    ScheduleEvent:
+      type: object
+      required: [eventId, act, at, actorMembershipId, actorName, revision, details]
+      properties:
+        eventId: { type: string, format: uuid }
+        act: { type: string, enum: [CREATED, EDITED, PAUSED, RESUMED, DELETED, RESPONSIBILITY_TAKEN, AUTO_PAUSED, ENDED] }
+        at: { type: string, format: date-time }
+        actorMembershipId: { type: [string, 'null'], format: uuid, description: 'Nulo = o agendador (atos automaticos)' }
+        actorName: { type: [string, 'null'] }
+        revision: { type: integer }
+        details: { type: object, additionalProperties: true }

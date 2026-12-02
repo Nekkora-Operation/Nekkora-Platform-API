@@ -274,6 +274,20 @@ public class ManagedEnvironmentService {
     }
 
     /** Para a lista de candidatas: a maquina e compativel? Ha aceite (vigente e ainda correspondente, ou desatualizado)? */
+    /**
+     * AGENDAMENTO-001 (D7): o aceite VIGENTE e ainda correspondente desta versao nesta maquina (o mesmo que a solicitacao MANAGED
+     * exige), ou nulo. O agendamento guarda a referencia dele; se mudar, o disparo e impedido.
+     */
+    static UUID currentAuthorization(JdbcClient j, UUID org, UUID automation, UUID agent, UUID versionId) {
+        Granted g = granted(j, org, agent, versionId);
+        if (g == null) {
+            return null;
+        }
+        RuntimeRequirementsService.View r = RuntimeRequirementsService.view(j, org, automation, versionId);
+        Requirements req = r.declared() == null ? null : new Requirements(r.declared().revision(), r.effective().dependencies(), r.effective().resolved());
+        return staleReasons(g, base(j, org, automation, agent), req).isEmpty() ? g.id() : null;
+    }
+
     static CandidateEnvironment candidate(JdbcClient j, UUID org, UUID automation, UUID agent, UUID versionId) {
         Granted g = granted(j, org, agent, versionId);
         String authorized = "NONE";

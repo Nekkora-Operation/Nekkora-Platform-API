@@ -417,6 +417,59 @@ public class PlatformConfig {
         }
     }
 
+    /**
+     * AGENDAMENTO-001: Agendamentos (NEKKORA_AGENDAMENTOS; DESLIGADO por padrao). So valem com a execucao remota ligada: sem ela,
+     * as rotas respondem 404 schedules_unavailable e o ciclo nao existe.
+     */
+    @Bean
+    com.nekkora.platform.admin.ScheduleService scheduleService(com.nekkora.platform.admin.AccessActions actions,
+            com.nekkora.platform.access.WorkspaceAccess access, com.nekkora.platform.admin.RemoteExecutionService remote,
+            @org.springframework.beans.factory.annotation.Value("${nekkora.remote-execution.enabled:false}") boolean remoteExecution,
+            @org.springframework.beans.factory.annotation.Value("${nekkora.schedules.enabled:false}") boolean schedules,
+            @org.springframework.beans.factory.annotation.Value("${nekkora.schedules.tolerance-seconds:60}") int tolerance,
+            @org.springframework.beans.factory.annotation.Value("${nekkora.schedules.offer-minutes:5}") int offer) {
+        return new com.nekkora.platform.admin.ScheduleService(actions, access, remote, remoteExecution && schedules, tolerance, offer);
+    }
+
+    @Bean
+    com.nekkora.platform.admin.ScheduleRunner scheduleRunner(OrgTransactions tx, com.nekkora.platform.admin.ScheduleService schedules) {
+        return new com.nekkora.platform.admin.ScheduleRunner(tx, schedules);
+    }
+
+    /** O ciclo dos agendamentos: so existe com as duas chaves ligadas (execucao remota e agendamentos). Funciona sem navegador. */
+    @Bean(destroyMethod = "shutdownNow")
+    @org.springframework.context.annotation.Conditional(SchedulesOn.class)
+    java.util.concurrent.ScheduledExecutorService scheduleCycle(com.nekkora.platform.admin.ScheduleRunner runner,
+            @org.springframework.beans.factory.annotation.Value("${nekkora.schedules.cycle-seconds:15}") int seconds) {
+        java.util.concurrent.ScheduledExecutorService s = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "agendamentos");
+            t.setDaemon(true);
+            return t;
+        });
+        if (seconds <= 0) {
+            // 0 desliga o ciclo (testes com relogio controlado chamam o ciclo diretamente)
+            return s;
+        }
+        int every = Math.max(5, Math.min(seconds, 300));
+        s.scheduleWithFixedDelay(() -> {
+            try {
+                runner.cycle();
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(PlatformConfig.class).warn("evento=agendamento.ciclo_falhou erro={}", e.getClass().getSimpleName());
+            }
+        }, every, every, java.util.concurrent.TimeUnit.SECONDS);
+        return s;
+    }
+
+    /** As duas chaves ligadas: a execucao remota e os agendamentos. */
+    static final class SchedulesOn implements org.springframework.context.annotation.Condition {
+        @Override
+        public boolean matches(org.springframework.context.annotation.ConditionContext c, org.springframework.core.type.AnnotatedTypeMetadata m) {
+            return "true".equals(c.getEnvironment().getProperty("nekkora.remote-execution.enabled"))
+                    && "true".equals(c.getEnvironment().getProperty("nekkora.schedules.enabled"));
+        }
+    }
+
     /** Reconciliacao periodica das tentativas de execucao remota (055): as regras da 053, sem depender de leitura nem da maquina. */
     @Bean
     com.nekkora.platform.admin.RemoteReconciler remoteReconciler(OrgTransactions tx,
