@@ -45,6 +45,8 @@ tags:
     description: 'Solicitacao de execucao de uma versao publicada numa maquina habilitada (PLATFORM-CLIENT-EXECUCAO-REMOTA-001, T02; 046). Exige automation.execute, Worker autorizado no ambiente, maquina habilitada, nao pausada e compativel, e autorizacao vigente da versao para o Worker. Solicitar nao prova inicio'
   - name: Agendamentos
     description: 'AGENDAMENTO-001: agendamentos de execucoes remotas (uma vez, todos os dias, dias da semana), processados pela Platform com o navegador fechado, pelo mesmo caminho da solicitacao manual. Chave NEKKORA_AGENDAMENTOS, desligada por padrao (404 schedules_unavailable).'
+  - name: Catalogo e demandas
+    description: 'CATALOGO-SALDO-001 (E1): catalogo comercial so de leitura e demandas gratuitas (solicitacao de orcamento). Nenhuma rota cobra, credita, contrata ou concede licenca. Chave NEKKORA_CATALOGO, desligada por padrao (404 catalog_unavailable).'
   - name: Pedido de execucao
     description: 'Pedido duravel de uma pessoa para uma versao autorizada rodar num Agent (AGENT-PYTHON-001; 030). A maquina puxa pelo gateway e decide; entregar ou aceitar nao prova inicio; inicio e desfecho vem do supervisor da execucao ligada'
   - name: Portal externo
@@ -4908,6 +4910,157 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/catalog/offers:
+    get:
+      tags: [Catalogo e demandas]
+      operationId: listCatalogOffers
+      summary: 'Ofertas publicadas do catalogo comercial'
+      description: >
+        Exige catalog.read (qualquer papel). So as ofertas cuja versao vigente esta publicada; a retirada some daqui. Nenhuma oferta
+        e contratavel nesta entrega (availability CONTRACTING_NOT_AVAILABLE: a tela nao oferece botao de contratar); a oferta sob
+        orcamento aceita demanda (REQUEST_QUOTE).
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+      responses:
+        '200': { description: 'Ofertas', content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/CatalogOffer' } } } } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/catalog/offers/{offer}:
+    get:
+      tags: [Catalogo e demandas]
+      operationId: getCatalogOffer
+      summary: 'Uma oferta publicada (versao vigente)'
+      description: 'Exige catalog.read. Inexistente ou retirada: 404.'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: offer, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Oferta', content: { application/json: { schema: { $ref: '#/components/schemas/CatalogOffer' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/demands/workspaces:
+    get:
+      tags: [Catalogo e demandas]
+      operationId: listDemandWorkspaces
+      summary: 'Ambientes de trabalho em que quem consulta pode solicitar demandas'
+      description: 'demand.request no ambiente (D10: ORG_ADMIN em todos; WORKSPACE_ADMIN nos que administra). Vazio: a tela nao oferece a solicitacao.'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+      responses:
+        '200': { description: 'Ambientes', content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/DemandWorkspace' } } } } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/demands:
+    get:
+      tags: [Catalogo e demandas]
+      operationId: listDemands
+      summary: 'Demandas dos ambientes em que quem consulta tem demand.request (ate 200, da mais recente)'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [open, all], default: all }, description: 'open: so recebidas e em analise' }
+      responses:
+        '200': { description: 'Demandas (sem a trilha: events nulo)', content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Demand' } } } } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [Catalogo e demandas]
+      operationId: requestDemand
+      summary: 'Solicita uma demanda gratuita (orcamento) de uma oferta sob orcamento'
+      description: >
+        Exige demand.request no ambiente informado (sem ele: 404, como ambiente inexistente). Sem confirmacao de identidade: NAO gera
+        cobranca, credito, contratacao nem licenca. offerVersion e a versao que a pessoa viu: se a oferta mudou de versao, foi retirada
+        ou nao aceita demanda -> 409 offer_unavailable (nada gravado; releia a oferta). requestKey (UUID do navegador): a mesma chave
+        com o mesmo conteudo devolve a mesma demanda (200); com outro conteudo, 409. Resposta perdida: consulte
+        GET /demands/by-key/{key} antes de repetir, com a MESMA chave. Organizacao bloqueada pela Nekkora: 403 organization_held.
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DemandInput' } } } }
+      responses:
+        '200': { description: 'Repeticao: a demanda ja existia com esta chave', content: { application/json: { schema: { $ref: '#/components/schemas/Demand' } } } }
+        '201': { description: 'Solicitada', content: { application/json: { schema: { $ref: '#/components/schemas/Demand' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/demands/by-key/{key}:
+    get:
+      tags: [Catalogo e demandas]
+      operationId: getDemandByKey
+      summary: 'Demanda pela chave da solicitacao (resultado incerto)'
+      description: 'Sem demanda com a chave, ou sem demand.request no ambiente dela: 404 (a solicitacao nao foi gravada; repita com a mesma chave).'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: key, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Demanda', content: { application/json: { schema: { $ref: '#/components/schemas/Demand' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/demands/{demand}:
+    get:
+      tags: [Catalogo e demandas]
+      operationId: getDemand
+      summary: 'Uma demanda, com a trilha'
+      description: 'Exige demand.request no ambiente da demanda; senao, 404 (igual a inexistente).'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: demand, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Demanda', content: { application/json: { schema: { $ref: '#/components/schemas/Demand' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/o/{org}/demands/{demand}/cancel:
+    post:
+      tags: [Catalogo e demandas]
+      operationId: cancelDemand
+      summary: 'Cancela uma demanda recebida ou em analise'
+      description: 'Exige demand.request no ambiente da demanda. Ja cancelada ou encerrada: 409 demand_closed (nada muda). Aceito com a organizacao bloqueada (so encerra).'
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { name: demand, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Cancelada', content: { application/json: { schema: { $ref: '#/components/schemas/Demand' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
 components:
   securitySchemes:
@@ -5004,14 +5157,14 @@ components:
     Error:
       type: object
       required: [error]
-      properties: { error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, already_member, account_exists, account_unavailable, rate_limited, internal_error, service_unavailable, unsupported_contract, gone] }, reason: { type: string, enum: [workspace_name_taken, step_up_required, worker_limit_reached, license_already_assigned, automation_already_licensed, license_not_valid, license_automation_archived, license_ended, license_period_overlaps, license_period_already_ended, license_model_unchanged, license_preview_changed, license_required, license_expired, run_not_covered, capacity_pending_limit_reached, license_not_assigned, license_transfer_same_automation, license_transfer_work_in_progress, organization_responsible_not_found, organization_responsible_is_client, previous_agent_session_has_outcome, previous_agent_session_already_reconciled, license_transfer_requester_not_admin, remote_execution_unavailable, runtime_requirements_unresolved, runtime_requirements_changed, runtime_requirements_conflict, runtime_requirements_by_version, remote_authorization_missing, remote_authorization_revoked, remote_authorization_expired, remote_machine_not_enabled, remote_machine_paused, remote_machine_incompatible, remote_machine_busy, remote_machine_unconfirmed, remote_machine_finishing, remote_previous_processes_pending, remote_previous_result_unconfirmed, remote_attempt_not_unconfirmed, remote_attempt_already_reconciled, remote_requirements_not_declared, remote_requirements_conflict, remote_package_not_supported, remote_package_not_registered, remote_python_not_selected, remote_python_not_in_inventory, remote_dependency_check_too_soon, remote_dependency_check_closed, remote_result_unavailable, remote_attempt_not_finished, remote_attempt_already_finished, remote_execution_cancel_requested, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken, organization_creation_client_profile, organization_creation_requires_request, empty_organization_limit_reached, organization_request_not_available, organization_request_not_pending, organization_request_own, organization_request_approver_without_identity, organization_request_responsible_not_eligible, organization_not_responsible, organization_work_in_progress, organization_blocked_by_nekkora, organization_state_conflict, license_unavailable, activation_worker_not_in_workspace, activation_automation_inactive, activation_without_workers, activation_renewal_not_applicable, client_invitation_internal_member, client_invitation_legacy_account, client_invitation_other_client, client_grant_exists, client_scope_unavailable, client_grant_widening_requires_request, organization_held, managed_environment_unavailable, managed_environment_machine_incompatible, managed_environment_base_not_installation, managed_environment_resolution_pending, managed_environment_resolution_not_current, managed_environment_lock_changed, managed_environment_not_authorized, managed_environment_changed, managed_environment_log_expired, schedules_unavailable, schedule_invalid, schedule_not_activatable, schedule_changed], description: 'PLATFORM-V2-001: motivo opcional de um codigo conhecido (conflict: workspace_name_taken, worker_limit_reached, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken; forbidden: step_up_required). 075 (LICENCIAMENTO-002): forbidden + organization_held = organizacao bloqueada pela Nekkora; nada novo foi feito, a leitura continua, procure o suporte. Cliente que nao o conhece trata o codigo como sempre' } }
+      properties: { error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, already_member, account_exists, account_unavailable, rate_limited, internal_error, service_unavailable, unsupported_contract, gone] }, reason: { type: string, enum: [workspace_name_taken, step_up_required, worker_limit_reached, license_already_assigned, automation_already_licensed, license_not_valid, license_automation_archived, license_ended, license_period_overlaps, license_period_already_ended, license_model_unchanged, license_preview_changed, license_required, license_expired, run_not_covered, capacity_pending_limit_reached, license_not_assigned, license_transfer_same_automation, license_transfer_work_in_progress, organization_responsible_not_found, organization_responsible_is_client, previous_agent_session_has_outcome, previous_agent_session_already_reconciled, license_transfer_requester_not_admin, remote_execution_unavailable, runtime_requirements_unresolved, runtime_requirements_changed, runtime_requirements_conflict, runtime_requirements_by_version, remote_authorization_missing, remote_authorization_revoked, remote_authorization_expired, remote_machine_not_enabled, remote_machine_paused, remote_machine_incompatible, remote_machine_busy, remote_machine_unconfirmed, remote_machine_finishing, remote_previous_processes_pending, remote_previous_result_unconfirmed, remote_attempt_not_unconfirmed, remote_attempt_already_reconciled, remote_requirements_not_declared, remote_requirements_conflict, remote_package_not_supported, remote_package_not_registered, remote_python_not_selected, remote_python_not_in_inventory, remote_dependency_check_too_soon, remote_dependency_check_closed, remote_result_unavailable, remote_attempt_not_finished, remote_attempt_already_finished, remote_execution_cancel_requested, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken, organization_creation_client_profile, organization_creation_requires_request, empty_organization_limit_reached, organization_request_not_available, organization_request_not_pending, organization_request_own, organization_request_approver_without_identity, organization_request_responsible_not_eligible, organization_not_responsible, organization_work_in_progress, organization_blocked_by_nekkora, organization_state_conflict, license_unavailable, activation_worker_not_in_workspace, activation_automation_inactive, activation_without_workers, activation_renewal_not_applicable, client_invitation_internal_member, client_invitation_legacy_account, client_invitation_other_client, client_grant_exists, client_scope_unavailable, client_grant_widening_requires_request, organization_held, managed_environment_unavailable, managed_environment_machine_incompatible, managed_environment_base_not_installation, managed_environment_resolution_pending, managed_environment_resolution_not_current, managed_environment_lock_changed, managed_environment_not_authorized, managed_environment_changed, managed_environment_log_expired, schedules_unavailable, schedule_invalid, schedule_not_activatable, schedule_changed, catalog_unavailable, offer_unavailable, demand_closed], description: 'PLATFORM-V2-001: motivo opcional de um codigo conhecido (conflict: workspace_name_taken, worker_limit_reached, draft_exists, draft_changed, local_run_authorization_exists, organization_name_taken; forbidden: step_up_required). 075 (LICENCIAMENTO-002): forbidden + organization_held = organizacao bloqueada pela Nekkora; nada novo foi feito, a leitura continua, procure o suporte. Cliente que nao o conhece trata o codigo como sempre' } }
     WorkspacePermissionCode:
-      description: 'Permissoes de workspace (14): podem aparecer em allWorkspaces e em atribuicoes de workspace. client_share.request (071): pedir compartilhamento com pessoa externa (WORKSPACE_ADMIN).'
+      description: 'Permissoes de workspace (16): podem aparecer em allWorkspaces e em atribuicoes de workspace. client_share.request (071): pedir compartilhamento com pessoa externa (WORKSPACE_ADMIN). catalog.read e demand.request (081): consultar o catalogo (todos os papeis) e solicitar demandas gratuitas no ambiente (ORG_ADMIN e WORKSPACE_ADMIN).'
       type: string
       enum: [workspace.configure, role.assign_operator_viewer, automation.read, automation.execute, logs.read,
              automation.manage, automation.publish, client_share.request,
              workspace_parameter.read, workspace_parameter.manage, workspace_secret.read, workspace_secret.manage,
-             automation_schedule.read, automation_schedule.manage]
+             automation_schedule.read, automation_schedule.manage, catalog.read, demand.request]
     OrganizationOnlyPermissionCode:
       description: 'Permissoes organizacionais (10): so aparecem em organization.permissions.'
       type: string
@@ -5019,7 +5172,7 @@ components:
              worker.manage, agent.manage, agent_credential.manage, worker_agent.assign, worker_workspace.authorize,
              identity.mfa.reset]
     PermissionCode:
-      description: 'Catalogo completo de public.permissions (migrations 003, 004, 005, 008, 009, 014, 071): 24 codigos.'
+      description: 'Catalogo completo de public.permissions (migrations 003, 004, 005, 008, 009, 014, 071, 081): 26 codigos.'
       anyOf:
         - $ref: '#/components/schemas/WorkspacePermissionCode'
         - $ref: '#/components/schemas/OrganizationOnlyPermissionCode'
@@ -6299,6 +6452,7 @@ components:
         remoteExecutionAvailable: { type: boolean, description: 'RELEASE-2.2: se esta Platform aceita execucao remota (chave nekkora.remote-execution.enabled; padrao false). So indicacao para a tela; cada rota continua recusando com 409 remote_execution_unavailable. Ausente (API anterior): tratar como indisponivel.' }
         managedEnvironmentAvailable: { type: boolean, description: 'AMBIENTE-PYTHON-001: a chave NEKKORA_AMBIENTE_GERENCIADO ligada e a execucao remota disponivel. Ausente: indisponivel.' }
         schedulesAvailable: { type: boolean, description: 'AGENDAMENTO-001: a chave NEKKORA_AGENDAMENTOS ligada e a execucao remota disponivel. So indicacao para a tela; cada rota decide (404 schedules_unavailable). Ausente: indisponivel.' }
+        catalogAvailable: { type: boolean, description: 'CATALOGO-SALDO-001 (E1): a chave NEKKORA_CATALOGO ligada (Catalogo e Demandas). So indicacao para a tela; cada rota decide (404 catalog_unavailable). Ausente: indisponivel.' }
     OrganizationLicenseModel:
       type: string
       enum: [legacy, licensed]
@@ -7535,3 +7689,88 @@ components:
         actorName: { type: [string, 'null'] }
         revision: { type: integer }
         details: { type: object, additionalProperties: true }
+    CatalogOffer:
+      type: object
+      required: [offerId, code, kind, version, title, summary, description, includes, requirements, additionalCosts, price, availability]
+      properties:
+        offerId: { type: string, format: uuid }
+        code: { type: string, description: 'Codigo estavel da oferta (por exemplo monitor, ai-piloto)' }
+        kind: { type: string, enum: [CONTRACT, QUOTE], description: 'CONTRACT: oferta de contratacao (preco fixo); QUOTE: sob orcamento (demanda)' }
+        version: { type: integer, minimum: 1, description: 'Versao vigente; enviada na demanda' }
+        title: { type: string }
+        summary: { type: string }
+        description: { type: string }
+        includes: { type: array, items: { type: string } }
+        requirements: { type: array, items: { type: string } }
+        additionalCosts: { type: array, items: { type: string }, description: 'Custos adicionais discriminados (so a descricao)' }
+        price: { $ref: '#/components/schemas/CatalogPrice' }
+        availability:
+          type: string
+          enum: [REQUEST_QUOTE, CONTRACTING_NOT_AVAILABLE]
+          description: 'REQUEST_QUOTE: aceita demanda. CONTRACTING_NOT_AVAILABLE: a contratacao ainda nao existe na Platform (E1); a tela NAO oferece botao de contratar.'
+    CatalogPrice:
+      type: object
+      required: [mode, amountCents, currency, unit]
+      properties:
+        mode: { type: string, enum: [FIXED, FROM, ON_QUOTE], description: 'FIXED: valor exato; FROM: a partir de; ON_QUOTE: sob orcamento (sem valor)' }
+        amountCents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000, description: 'Centavos de BRL (inteiro). Nulo em ON_QUOTE.' }
+        currency: { type: string, enum: [BRL] }
+        unit: { type: [string, 'null'], description: 'Unidade do preco (por exemplo "por automacao por mes"). Nulo em ON_QUOTE.' }
+    DemandWorkspace:
+      type: object
+      required: [workspaceId, name]
+      properties:
+        workspaceId: { type: string, format: uuid }
+        name: { type: string }
+    DemandInput:
+      type: object
+      required: [requestKey, offerId, offerVersion, workspaceId, title, description]
+      properties:
+        requestKey: { type: string, format: uuid, description: 'Gerada pelo navegador; repetir com a MESMA chave depois de resposta perdida' }
+        offerId: { type: string, format: uuid }
+        offerVersion: { type: integer, minimum: 1, description: 'A versao que a pessoa viu' }
+        workspaceId: { type: string, format: uuid }
+        title: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string, minLength: 20, maxLength: 4000 }
+    DemandPerson:
+      type: object
+      required: [membershipId, displayName]
+      properties:
+        membershipId: { type: string, format: uuid }
+        displayName: { type: string }
+    DemandEvent:
+      type: object
+      required: [act, at, actor]
+      properties:
+        act: { type: string, enum: [SUBMITTED, REVIEW_STARTED, CANCELLED, CLOSED] }
+        at: { type: string, format: date-time }
+        actor: { oneOf: [ { $ref: '#/components/schemas/DemandPerson' }, { type: 'null' } ], description: 'Nulo = a Nekkora (REVIEW_STARTED, CLOSED)' }
+    Demand:
+      type: object
+      required: [demandId, state, workspaceId, workspaceName, offer, title, description, requestedBy, cancelledBy, closingNote, createdAt, updatedAt, closedAt, events]
+      properties:
+        demandId: { type: string, format: uuid }
+        state: { type: string, enum: [SUBMITTED, IN_REVIEW, CANCELLED, CLOSED], description: 'SUBMITTED recebida; IN_REVIEW em analise pela Nekkora; CANCELLED pela organizacao; CLOSED encerrada pela Nekkora (com closingNote)' }
+        workspaceId: { type: string, format: uuid }
+        workspaceName: { type: string }
+        offer:
+          type: object
+          required: [offerId, code, version, title]
+          properties:
+            offerId: { type: string, format: uuid }
+            code: { type: string }
+            version: { type: integer, description: 'A versao vista ao solicitar' }
+            title: { type: string, description: 'Titulo daquela versao' }
+        title: { type: string }
+        description: { type: string }
+        requestedBy: { $ref: '#/components/schemas/DemandPerson' }
+        cancelledBy: { oneOf: [ { $ref: '#/components/schemas/DemandPerson' }, { type: 'null' } ] }
+        closingNote: { type: [string, 'null'], description: 'Resposta da Nekkora ao encerrar' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        closedAt: { type: [string, 'null'], format: date-time }
+        events:
+          description: 'Trilha (no detalhe, na consulta pela chave e nas respostas dos atos; nula na listagem)'
+          oneOf:
+            - { type: 'null' }
+            - { type: array, items: { $ref: '#/components/schemas/DemandEvent' } }

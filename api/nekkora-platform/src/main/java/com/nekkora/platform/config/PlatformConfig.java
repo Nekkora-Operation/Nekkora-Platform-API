@@ -431,6 +431,14 @@ public class PlatformConfig {
         return new com.nekkora.platform.admin.ScheduleService(actions, access, remote, remoteExecution && schedules, tolerance, offer);
     }
 
+    /** CATALOGO-SALDO-001 (E1): Catalogo e demandas (NEKKORA_CATALOGO; DESLIGADO por padrao: 404 catalog_unavailable). */
+    @Bean
+    com.nekkora.platform.admin.CatalogService catalogService(com.nekkora.platform.admin.AccessActions actions,
+            com.nekkora.platform.access.WorkspaceAccess access,
+            @org.springframework.beans.factory.annotation.Value("${nekkora.catalog.enabled:false}") boolean catalog) {
+        return new com.nekkora.platform.admin.CatalogService(actions, access, catalog);
+    }
+
     @Bean
     com.nekkora.platform.admin.ScheduleRunner scheduleRunner(OrgTransactions tx, com.nekkora.platform.admin.ScheduleService schedules) {
         return new com.nekkora.platform.admin.ScheduleRunner(tx, schedules);
