@@ -96,6 +96,10 @@ nekkora:
     cycle-seconds: ${NEKKORA_AGENDAMENTOS_CICLO_SEGUNDOS:15}
     tolerance-seconds: ${NEKKORA_AGENDAMENTOS_TOLERANCIA_SEGUNDOS:60}
     offer-minutes: ${NEKKORA_AGENDAMENTOS_OFERTA_MINUTOS:5}
+  # CATALOGO-SALDO-001 (E1): Catalogo comercial e demandas gratuitas. DESLIGADO por padrao: desligado, as rotas respondem 404
+  # (catalog_unavailable) e a tela nao mostra "Catalogo" nem "Demandas". Nao gera cobranca, credito, contratacao nem licenca.
+  catalog:
+    enabled: ${NEKKORA_CATALOGO:false}
   remote-execution:
     enabled: ${NEKKORA_EXECUCAO_REMOTA:false}
     # T02: quanto tempo a tentativa espera a maquina receber antes de expirar (ponto de partida de laboratorio)

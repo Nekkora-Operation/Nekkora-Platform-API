@@ -33,22 +33,22 @@ class MyPermissionsRouteIT extends PlatformTestBase {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    static final List<String> ALL_23 = sorted("org.manage", "workspace.lifecycle", "workspace.configure", "role.assign_admin_roles",
+    static final List<String> ALL_25 = sorted("org.manage", "workspace.lifecycle", "workspace.configure", "role.assign_admin_roles",
             "role.assign_operator_viewer", "automation.read", "automation.execute", "logs.read", "external_access.manage", "worker.manage",
             "agent.manage", "agent_credential.manage", "worker_agent.assign", "worker_workspace.authorize", "automation.manage",
             "automation.publish", "workspace_parameter.read", "workspace_parameter.manage", "workspace_secret.read", "workspace_secret.manage",
-            "automation_schedule.read", "automation_schedule.manage", "identity.mfa.reset");
-    static final List<String> WORKSPACE_13 = sorted("workspace.configure", "role.assign_operator_viewer", "automation.read",
+            "automation_schedule.read", "automation_schedule.manage", "identity.mfa.reset", "catalog.read", "demand.request");
+    static final List<String> WORKSPACE_15 = sorted("workspace.configure", "role.assign_operator_viewer", "automation.read",
             "automation.execute", "logs.read", "automation.manage", "automation.publish", "workspace_parameter.read",
             "workspace_parameter.manage", "workspace_secret.read", "workspace_secret.manage", "automation_schedule.read",
-            "automation_schedule.manage");
-    /** 071: o WORKSPACE_ADMIN tem tambem client_share.request (so dele; a ORG_ADMIN nao recebe). */
-    static final List<String> WORKSPACE_ADMIN_14 = sorted("workspace.configure", "role.assign_operator_viewer", "automation.read",
+            "automation_schedule.manage", "catalog.read", "demand.request");
+    /** 071: o WORKSPACE_ADMIN tem tambem client_share.request (so dele; a ORG_ADMIN nao recebe). 081: catalog.read e demand.request. */
+    static final List<String> WORKSPACE_ADMIN_16 = sorted("workspace.configure", "role.assign_operator_viewer", "automation.read",
             "automation.execute", "logs.read", "automation.manage", "automation.publish", "workspace_parameter.read",
             "workspace_parameter.manage", "workspace_secret.read", "workspace_secret.manage", "automation_schedule.read",
-            "automation_schedule.manage", "client_share.request");
-    static final List<String> OPERATOR = sorted("automation.read", "automation.execute", "logs.read");
-    static final List<String> VIEWER = List.of("automation.read");
+            "automation_schedule.manage", "client_share.request", "catalog.read", "demand.request");
+    static final List<String> OPERATOR = sorted("automation.read", "automation.execute", "logs.read", "catalog.read");
+    static final List<String> VIEWER = sorted("automation.read", "catalog.read");
 
     @Autowired
     private CursorCodec cursors;
@@ -124,8 +124,8 @@ class MyPermissionsRouteIT extends PlatformTestBase {
         assertThat(g.body().get("organizationId").asString()).isEqualTo(o.id().toString());
         assertThat(g.body().get("membershipId").asString()).isEqualTo(o.adminMembership().toString());
         assertThat(texts(g.body().get("organization").get("roles"))).containsExactly("ORG_ADMIN");
-        assertThat(texts(g.body().get("organization").get("permissions"))).as("as 23, em ordem").isEqualTo(ALL_23);
-        assertThat(texts(g.body().get("allWorkspaces").get("permissions"))).as("so as 13 de workspace").isEqualTo(WORKSPACE_13);
+        assertThat(texts(g.body().get("organization").get("permissions"))).as("as 25, em ordem").isEqualTo(ALL_25);
+        assertThat(texts(g.body().get("allWorkspaces").get("permissions"))).as("so as 15 de workspace").isEqualTo(WORKSPACE_15);
         assertThat(g.body().get("hasWorkspaceAssignments").asBoolean()).isFalse();
         assertThat(g.body().properties().stream().map(java.util.Map.Entry::getKey).toList())
                 .containsExactly("organizationId", "membershipId", "organization", "allWorkspaces", "hasWorkspaceAssignments");
@@ -143,7 +143,7 @@ class MyPermissionsRouteIT extends PlatformTestBase {
         BrowserClient a = admin(o);
         Got g = get(a, p01(o.id()));
         assertThat(g.body().get("hasWorkspaceAssignments").asBoolean()).isTrue();
-        assertThat(texts(g.body().get("allWorkspaces").get("permissions"))).isEqualTo(WORKSPACE_13);
+        assertThat(texts(g.body().get("allWorkspaces").get("permissions"))).isEqualTo(WORKSPACE_15);
         JsonNode items = get(a, p02(o.id(), null)).body().get("items");
         assertThat(items.size()).isEqualTo(1);
         assertThat(items.get(0).get("workspaceId").asString()).as("workspace arquivado aparece").isEqualTo(w3.toString());
@@ -168,7 +168,7 @@ class MyPermissionsRouteIT extends PlatformTestBase {
         assignWorkspaceRole(o.id(), mb, w2, "VIEWER", o.adminMembership());
         assignWorkspaceRole(o.id(), mb, w2, "OPERATOR", o.adminMembership());
 
-        for (Object[] c : new Object[][] {{wsAdmin, w1, List.of("WORKSPACE_ADMIN"), WORKSPACE_ADMIN_14}, {operator, w1, List.of("OPERATOR"), OPERATOR},
+        for (Object[] c : new Object[][] {{wsAdmin, w1, List.of("WORKSPACE_ADMIN"), WORKSPACE_ADMIN_16}, {operator, w1, List.of("OPERATOR"), OPERATOR},
                 {viewer, w2, List.of("VIEWER"), VIEWER}}) {
             BrowserClient n = login(o, (TestUser) c[0]);
             Got g = get(n, p01(o.id()));
@@ -334,7 +334,7 @@ class MyPermissionsRouteIT extends PlatformTestBase {
         TestUser second = internalUser(o, true, 2);
         UUID orgAssignment = assignOrgRole(o.id(), membershipOf(o.id(), second.id()), "ORG_ADMIN", o.adminMembership());
         BrowserClient s = login(o, second);
-        assertThat(texts(get(s, p01(o.id())).body().get("allWorkspaces").get("permissions"))).isEqualTo(WORKSPACE_13);
+        assertThat(texts(get(s, p01(o.id())).body().get("allWorkspaces").get("permissions"))).isEqualTo(WORKSPACE_15);
         revokeOrgAssignment(orgAssignment, o.adminMembership());
         Got after = get(s, p01(o.id()));
         assertThat(after.status()).isEqualTo(200);

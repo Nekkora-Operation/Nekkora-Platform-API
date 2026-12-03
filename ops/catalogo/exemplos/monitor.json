@@ -1,0 +1,12 @@
+{
+  "_nota": "EXEMPLO DE LABORATORIO. Valores da tabela de 20/11/2026 (Nekkora-Commercial/src/precos.ts, aprovacao pendente PUB-14). Publicar fora do laboratorio exige decisao da titular.",
+  "code": "monitor",
+  "kind": "CONTRACT",
+  "title": "Nekkora Monitor",
+  "summary": "Monitoração das suas automações em produção, com acompanhamento das execuções e avisos de falha.",
+  "description": "O Nekkora Monitor acompanha as execuções das automações licenciadas: situação de cada execução, histórico e aviso quando algo falha. A cobrança é por automação monitorada, por mês.",
+  "includes": ["Acompanhamento das execuções", "Histórico de execuções", "Aviso de falha"],
+  "requirements": ["Automação publicada na Platform", "Máquina habilitada para a automação"],
+  "additionalCosts": ["Hospedagem de máquinas não está incluída"],
+  "price": { "mode": "FIXED", "amountCents": 7500, "unit": "por automação por mês" }
+}

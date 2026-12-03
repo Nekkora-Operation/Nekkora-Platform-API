@@ -276,6 +276,15 @@ public enum ApiError {
     SCHEDULE_NOT_ACTIVATABLE(HttpStatus.CONFLICT, "conflict", "schedule_not_activatable"),
     /** AGENDAMENTO-001: outra pessoa alterou o agendamento enquanto voce editava (revisao esperada diferente); nada foi gravado. */
     SCHEDULE_CHANGED(HttpStatus.CONFLICT, "conflict", "schedule_changed"),
+    /** CATALOGO-SALDO-001 (E1): a chave do catalogo e das demandas esta desligada (as rotas nao existem). */
+    CATALOG_UNAVAILABLE(HttpStatus.NOT_FOUND, "not_found", "catalog_unavailable"),
+    /**
+     * CATALOGO-SALDO-001 (E1): a oferta mudou de versao ou foi retirada desde que a pessoa a abriu (ou nao aceita demanda). Nada foi
+     * gravado; o cliente rele a oferta e mostra o que mudou antes de solicitar de novo.
+     */
+    OFFER_UNAVAILABLE(HttpStatus.CONFLICT, "conflict", "offer_unavailable"),
+    /** CATALOGO-SALDO-001 (E1): a demanda ja foi cancelada ou encerrada; nada mudou. */
+    DEMAND_CLOSED(HttpStatus.CONFLICT, "conflict", "demand_closed"),
     /** Canal da maquina: lote de registros com buraco na sequencia, linha repetida com outro conteudo, ou envio ja fechado. */
     REMOTE_LOG_CONFLICT(HttpStatus.CONFLICT, "conflict", "remote_log_conflict"),
     /** Canal da maquina: o lote faria a tentativa passar do limite total de registros. */
