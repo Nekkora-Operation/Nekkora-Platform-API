@@ -3192,6 +3192,40 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/CatalogInconsistent' }
 
+  /api/v1/o/{org}/automations/{automationId}/execution-summary:
+    get:
+      tags: [Inicio da organizacao]
+      operationId: getAutomationExecutionSummary
+      x-estado: implementado (AUTOMACAO-UI-001; ProductReadController/ExecutionSummaryReads; AutomationExecutionSummaryIT)
+      summary: 'Resumo das execucoes de UMA automacao: periodo, em andamento agora e a mais recente (automation.read no ambiente dela)'
+      description: >
+        Para a pagina da automacao. Agregacao feita no banco sobre TODAS as execucoes da automacao - nunca a soma de uma pagina
+        de lista. Mesmas quatro origens e mesma definicao de execucao do resumo da organizacao (getExecutionSummary): um pedido,
+        nunca uma tentativa; a solicitacao remota vale pela ULTIMA tentativa. Situacoes: as do acompanhamento (listActivity), em
+        que no_error_signaled (Python externo que terminou com codigo 0 SEM sinal de sucesso) fica separado de succeeded (sucesso
+        confirmado). period: execucoes pedidas em [from, to), pela data em que a Platform registrou o pedido (a mesma do Inicio);
+        a soma das sete situacoes e o total. inProgressNow: o que esta em andamento AGORA, sem periodo (uma execucao pedida antes
+        da janela continua contando); running = o processo da automacao ja comecou, waiting = ainda aguarda o inicio (na fila,
+        oferecida, preparando, iniciando, pedido ao Agent ainda sem decisao). Resultado desconhecido nao reconciliado e
+        unconfirmed, nunca em andamento. lastExecution: a execucao pedida mais recentemente em TODO o historico (nulo sem
+        nenhuma), com a versao quando houver; id nulo para o pedido ao Agent anterior que nao virou execucao (sem tela de
+        detalhe). Automacao inexistente, de outra organizacao ou de ambiente sem automation.read: 404. Conta externa: 403.
+        from e to obrigatorios, com fuso; to depois de from; periodo de ate 366 dias. Nao grava nada.
+      security: [ { sessionCookie: [] } ]
+      parameters:
+        - { $ref: '#/components/parameters/Org' }
+        - { $ref: '#/components/parameters/AutomationId' }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time }, description: 'inclusivo, com fuso' }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time }, description: 'exclusivo, com fuso' }
+      responses:
+        '200': { description: 'Resumo da automacao', content: { application/json: { schema: { $ref: '#/components/schemas/AutomationExecutionSummary' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/CatalogInconsistent' }
+
   /api/v1/o/{org}/automations/{automationId}/versions:
     post:
       tags: [Ciclo de vida das automacoes]
@@ -5722,6 +5756,46 @@ components:
             platform: { $ref: '#/components/schemas/ExecutionCounts' }
             localAgent: { $ref: '#/components/schemas/ExecutionCounts' }
             remote: { $ref: '#/components/schemas/ExecutionCounts' }
+    AutomationExecutionSummary:
+      type: object
+      required: [automationId, from, to, period, inProgressNow, lastExecution]
+      properties:
+        automationId: { type: string, format: uuid }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        period:
+          type: object
+          description: 'Execucoes pedidas em [from, to), por situacao; a soma das sete e o total'
+          required: [total, succeeded, noErrorSignaled, failed, unconfirmed, cancelled, notStarted, inProgress]
+          properties:
+            total: { type: integer, format: int64, minimum: 0 }
+            succeeded: { type: integer, format: int64, minimum: 0, description: 'Sucesso confirmado' }
+            noErrorSignaled: { type: integer, format: int64, minimum: 0, description: 'Terminou com codigo 0 sem sinal de sucesso: nao e sucesso confirmado' }
+            failed: { type: integer, format: int64, minimum: 0, description: 'O processo da automacao falhou ou estourou o tempo' }
+            unconfirmed: { type: integer, format: int64, minimum: 0, description: 'Terminou sem resultado confirmado' }
+            cancelled: { type: integer, format: int64, minimum: 0 }
+            notStarted: { type: integer, format: int64, minimum: 0, description: 'Recusada, expirada, bloqueada ou que falhou antes de o processo existir' }
+            inProgress: { type: integer, format: int64, minimum: 0 }
+        inProgressNow:
+          type: object
+          description: 'Em andamento agora, sem periodo; total = running + waiting'
+          required: [total, running, waiting]
+          properties:
+            total: { type: integer, format: int64, minimum: 0 }
+            running: { type: integer, format: int64, minimum: 0, description: 'O processo da automacao ja comecou' }
+            waiting: { type: integer, format: int64, minimum: 0, description: 'Pedida e ainda sem inicio do processo' }
+        lastExecution:
+          type: [object, 'null']
+          description: 'A execucao pedida mais recentemente em todo o historico'
+          required: [kind, id, outcome, attention, requestedAt, automationVersionId, versionNumber]
+          properties:
+            kind: { type: string, enum: [platform, local_agent, local_request, remote], description: 'Origem; decide a pagina de detalhe (como em ActivityItem)' }
+            id: { type: [string, 'null'], format: uuid, description: 'Nulo para local_request (pedido ao Agent anterior sem tela de detalhe)' }
+            outcome: { type: string, enum: [succeeded, failed, in_progress, cancelled, not_started, unconfirmed, no_error_signaled] }
+            attention: { type: boolean, description: 'Resultado desconhecido ainda nao reconciliado' }
+            requestedAt: { type: string, format: date-time }
+            automationVersionId: { type: [string, 'null'], format: uuid }
+            versionNumber: { type: [integer, 'null'], minimum: 1 }
     OrganizationAutomation:
       type: object
       required: [automationId, workspaceId, workspaceName, name, description, status, latestPublishedVersion, lastExecution]

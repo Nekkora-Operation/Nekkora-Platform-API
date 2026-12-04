@@ -46,7 +46,7 @@ public final class ActivityReads {
              WHERE e.organization_id = :org AND e.workspace_id IN %s
             UNION ALL
             SELECT 'local_agent', r.agent_run_id, r.workspace_id, r.automation_id, r.worker_id, r.registered_at, r.agent_started_at,
-                   r.agent_ended_at, CASE WHEN r.supervisor_state = 4 AND r.supervisor_code = 'AGT-EXT-001' THEN 'no_error_signaled' ELSE %s END,
+                   r.agent_ended_at, %s,
                    r.supervisor_state = 9 AND NOT EXISTS (SELECT 1 FROM public.agent_run_reconciliations c WHERE c.agent_run_id = r.agent_run_id)
               FROM public.agent_runs r
              WHERE r.organization_id = :org AND r.workspace_id IN %s AND r.platform_execution_id IS NULL
@@ -66,7 +66,7 @@ public final class ActivityReads {
                                   WHERE z.organization_id = x.organization_id AND z.remote_execution_id = x.remote_execution_id
                                   ORDER BY z.attempt_number DESC LIMIT 1) t ON true
              WHERE x.organization_id = :org AND x.workspace_id IN %s
-            """.formatted(ExecutionSummaryReads.PLATFORM_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.RUN_OUTCOME,
+            """.formatted(ExecutionSummaryReads.PLATFORM_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.RUN_OUTCOME_SIGNALED,
             ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.REQUEST_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.REMOTE_OUTCOME,
             ExecutionSummaryReads.VISIBLE);
 
