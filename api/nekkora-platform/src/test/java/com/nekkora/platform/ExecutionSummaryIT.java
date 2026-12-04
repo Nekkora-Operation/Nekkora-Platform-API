@@ -26,24 +26,24 @@ import tools.jackson.databind.JsonNode;
  */
 class ExecutionSummaryIT extends ReadRoutesSupport {
 
-    private static final String FP = "'" + "ab".repeat(32) + "'";
+    static final String FP = "'" + "ab".repeat(32) + "'";
     private static final String PERIOD = "from=2026-03-01T00:00:00Z&to=2026-04-01T00:00:00Z";
 
-    private static void mass(String... sqls) {
+    static void mass(String... sqls) {
         List<String> all = new ArrayList<>();
         all.add("SET session_replication_role = replica");
         all.addAll(List.of(sqls));
         DB.asSuperuser(all.toArray(String[]::new));
     }
 
-    private static String one(String sql) throws Exception {
+    static String one(String sql) throws Exception {
         try (Connection c = DB.connectAsSuperuser(); Statement st = c.createStatement(); ResultSet rs = st.executeQuery(sql)) {
             return rs.next() ? rs.getString(1) : null;
         }
     }
 
     /** Execucoes da Platform: {@code n} linhas iguais, de {@code at} em diante (um segundo entre elas). */
-    private static String executions(UUID org, UUID ws, UUID a, UUID v, UUID m, int n, int status, String reason, String at, String retryOf) {
+    static String executions(UUID org, UUID ws, UUID a, UUID v, UUID m, int n, int status, String reason, String at, String retryOf) {
         return "INSERT INTO executions (organization_id, workspace_id, automation_id, automation_version_id, request_key, request_fingerprint, "
                 + "requested_by_membership_id, retry_of_execution_id, command_snapshot, status, status_reason, origin, created_at, finished_at) "
                 + "SELECT '" + org + "', '" + ws + "', '" + a + "', v.automation_version_id, 'k-' || gen_random_uuid(), repeat('b', 64), '" + m + "', "
@@ -60,7 +60,7 @@ class ExecutionSummaryIT extends ReadRoutesSupport {
     }
 
     /** Pedido ao Agent anterior. {@code extra}: as colunas que o estado exige (CHECKs da 030). */
-    private static String request(UUID org, UUID ws, UUID a, UUID v, UUID m, int state, String at, String validUntil, String extraColumns, String extraValues) {
+    static String request(UUID org, UUID ws, UUID a, UUID v, UUID m, int state, String at, String validUntil, String extraColumns, String extraValues) {
         return "INSERT INTO run_requests (organization_id, workspace_id, automation_id, automation_version_id, authorization_id, worker_id, agent_id, "
                 + "source_kind, package_fingerprint, package_fingerprint_rule, request_key, requested_by_membership_id, requested_at, valid_until, state"
                 + extraColumns + ") VALUES ('" + org + "', '" + ws + "', '" + a + "', '" + v + "', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, "
@@ -68,7 +68,7 @@ class ExecutionSummaryIT extends ReadRoutesSupport {
                 + extraValues + ")";
     }
 
-    private static String remote(UUID id, UUID org, UUID ws, UUID a, UUID v, UUID m, String at) {
+    static String remote(UUID id, UUID org, UUID ws, UUID a, UUID v, UUID m, String at) {
         return "INSERT INTO remote_executions (remote_execution_id, organization_id, workspace_id, automation_id, automation_version_id, package_fingerprint, "
                 + "package_fingerprint_rule, requirements_revision, effective_dependencies, request_key, requested_by_membership_id, requested_at) VALUES ('"
                 + id + "', '" + org + "', '" + ws + "', '" + a + "', '" + v + "', " + FP + ", 'nekkora-agent/external-python-fingerprint/1', 1, '[]'::jsonb, "
@@ -76,7 +76,7 @@ class ExecutionSummaryIT extends ReadRoutesSupport {
     }
 
     /** Tentativa no estado final; {@code offerUntil}: expressao SQL do prazo da oferta. */
-    private static String attempt(UUID org, UUID execution, int number, UUID m, int state, String at, String offerUntil) {
+    static String attempt(UUID org, UUID execution, int number, UUID m, int state, String at, String offerUntil) {
         boolean ended = state >= 7;
         return "INSERT INTO remote_attempts (organization_id, remote_execution_id, attempt_number, agent_id, worker_id, authorization_id, "
                 + "created_by_membership_id, created_at, offer_valid_until, state, refusal_reason, token_hash, ended_at) VALUES ('" + org + "', '" + execution
@@ -84,7 +84,7 @@ class ExecutionSummaryIT extends ReadRoutesSupport {
                 + ", " + (state == 11 ? "'BUSY'" : "NULL") + ", repeat('c', 64), " + (ended ? "TIMESTAMPTZ '" + at + "' + interval '1 minute'" : "NULL") + ")";
     }
 
-    private static void grantWorkspaceRole(Org o, TestUser u, UUID ws, String role) throws Exception {
+    static void grantWorkspaceRole(Org o, TestUser u, UUID ws, String role) throws Exception {
         String m = one("SELECT membership_id FROM organization_memberships WHERE user_id = '" + u.id() + "'");
         DB.asSuperuser("INSERT INTO workspace_role_assignments (organization_id, workspace_id, membership_id, role_id, scope, status, assigned_by_membership_id) "
                 + "SELECT '" + o.id() + "', '" + ws + "', '" + m + "', role_id, 2, 1, '" + o.adminMembership() + "' FROM roles WHERE code = '" + role + "'");

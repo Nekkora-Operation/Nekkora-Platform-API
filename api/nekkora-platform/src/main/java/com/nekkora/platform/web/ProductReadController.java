@@ -189,6 +189,24 @@ public class ProductReadController {
         return tx.inOrganization(org, Mode.READ_ONLY, j -> summaries.summary(j, org, s.membershipId(), fromTime, toTime));
     }
 
+    /**
+     * AUTOMACAO-UI-001: resumo das execucoes de UMA automacao (periodo, em andamento agora e a mais recente do historico). Mesmo
+     * periodo e mesma ordem de verificacoes do resumo da organizacao; o acesso e o da leitura da automacao (404 sem ele).
+     */
+    @GetMapping("/api/v1/o/{org}/automations/{automationId}/execution-summary")
+    public Map<String, Object> automationExecutionSummary(@PathVariable UUID org, @PathVariable UUID automationId,
+                                                          @RequestParam(required = false) String from, @RequestParam(required = false) String to,
+                                                          HttpServletRequest req) {
+        ValidSession s = SessionFilter.principal(req);
+        OffsetDateTime fromTime = instant(from);
+        OffsetDateTime toTime = instant(to);
+        if (fromTime == null || toTime == null || !toTime.isAfter(fromTime) || Duration.between(fromTime, toTime).compareTo(MAX_PERIOD) > 0) {
+            throw ApiException.invalid("periodo");
+        }
+        internal(s);
+        return tx.inOrganization(org, Mode.READ_ONLY, j -> summaries.automationSummary(j, org, s.membershipId(), automationId, fromTime, toTime));
+    }
+
     /** As automacoes dos ambientes visiveis da organizacao, por nome, com o ambiente e a ultima execucao de cada uma. */
     @GetMapping("/api/v1/o/{org}/automations")
     public Map<String, Object> organizationAutomations(@PathVariable UUID org, @RequestParam(required = false) List<String> status,
