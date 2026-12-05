@@ -45,7 +45,13 @@ perms_ok() { local p; IFS=',' read -ra P <<<"$1"; [ "${#P[@]}" -ge 1 ] || falha 
                  *) falha "permissao desconhecida: $p (matriz D4)" ;; esac; done; }
 
 novo_codigo() {   # 20 caracteres de A-Z2-7 (uniformes: tr descarta o resto) -> XXXXX-XXXXX-XXXXX-XXXXX
-    local c; c="$(LC_ALL=C tr -dc 'A-Z2-7' </dev/urandom | head -c 20)"
+    # leitura FINITA de /dev/urandom: "tr </dev/urandom | head" termina com SIGPIPE (141) e o pipefail abortaria o script
+    local c="" i
+    for i in 1 2 3 4 5 6 7 8; do
+        c+="$(head -c 256 /dev/urandom | LC_ALL=C tr -dc 'A-Z2-7')"
+        [ "${#c}" -ge 20 ] && break
+    done
+    c="${c:0:20}"
     [ "${#c}" = 20 ] || falha "gerador de codigo"
     CODIGO="${c:0:5}-${c:5:5}-${c:10:5}-${c:15:5}"
     CODIGO_HASH="$(printf '%s' "$c" | sha256sum | cut -c1-64)"
