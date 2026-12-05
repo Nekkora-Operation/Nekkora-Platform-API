@@ -64,6 +64,15 @@ nekkora:
     fila:
       chave-id: ${NEKKORA_FILA_CHAVE_ID:}
       chaves: ${NEKKORA_FILA_CHAVES:}
+  # NEKKORA-ADMIN-001: API administrativa do aplicativo Nekkora Admin (/api/admin/v1). DESLIGADA por padrao: desligada, todo
+  # /api/admin/** responde 404 antes da seguranca. Ligada, exige o ambiente (desenvolvimento | producao, que entra no token e na
+  # sessao) e chaves PROPRIAS do MFA administrativo (nunca as dos clientes; a partida recusa chave igual). Producao: nao ligar
+  # nesta missao (o acesso administrativo de producao continua desabilitado)
+  admin:
+    enabled: ${NEKKORA_ADMIN:false}
+    environment: ${NEKKORA_ADMIN_AMBIENTE:}
+    mfa-key-id: ${NEKKORA_ADMIN_MFA_CHAVE_ID:}
+    mfa-keys: ${NEKKORA_ADMIN_MFA_CHAVES:}
   emergency-notices:
     enabled: ${NEKKORA_AVISOS_EMERGENCIA:false}
   # cadastro web da identidade (Missao 1, DC-17.7): DESLIGADO por padrao; desligado, as rotas de cadastro respondem 404

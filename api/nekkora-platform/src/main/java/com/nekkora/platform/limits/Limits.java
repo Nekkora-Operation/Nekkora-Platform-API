@@ -279,6 +279,68 @@ public final class Limits {
         }
     }
 
+    // ------------------------------------------------------------------ Nekkora Admin (NEKKORA-ADMIN-001)
+    // Mesmas regras e valores da entrada dos clientes (R6/R12, R1, R2, R4), com chaves PROPRIAS ("adm"): o bloqueio de um
+    // administrador nunca afeta um cliente com o mesmo e-mail, e vice-versa. Chave da pessoa: HMAC "admin|e-mail" na senha e
+    // na ativacao; "id:" + admin_id no codigo do autenticador. Redis fora: falha fechada (503).
+
+    /** Balde por IP das rotas administrativas sem sessao (login, ativacao, desafio), com a capacidade e a taxa de R6. */
+    public void adminRoutes(String ip) {
+        failClosed(() -> {
+            long waitTime = redis.consume("nk:rl:adm:ip:" + ip, cfg.r6Capacity(), cfg.r6PerSecond());
+            if (waitTime > 0) {
+                LOG.info("evento=admin.rate_limited regra=ADM-IP ip={}", ClientIpResolver.truncated(ip));
+                throw rateLimited(waitTime);
+            }
+            return null;
+        });
+    }
+
+    /** Antes de conferir senha, codigo de ativacao ou codigo do autenticador: R1 (pessoa+IP) e o "nao antes de" (R2/R4). */
+    public void adminBeforeAuthentication(String person, String ip) {
+        failClosed(() -> {
+            if (redis.count(adminR1(person, ip), cfg.r1Window()) >= cfg.r1Failures()) {
+                LOG.info("evento=admin.rate_limited regra=ADM-R1 pessoa={} ip={}", person, ClientIpResolver.truncated(ip));
+                throw rateLimited(cfg.r1Window().toMillis());
+            }
+            long remainingWait = redis.remainingMs(ADMIN_NB + person);
+            if (remainingWait > 0) {
+                LOG.info("evento=admin.rate_limited regra=ADM-R2 pessoa={} ip={}", person, ClientIpResolver.truncated(ip));
+                throw rateLimited(remainingWait);
+            }
+            return null;
+        });
+    }
+
+    /** Falha (senha, codigo de ativacao, codigo do autenticador ou de recuperacao): R1 e atraso progressivo como R2. */
+    public void adminFailure(String person, String ip) {
+        failClosed(() -> {
+            redis.recordFailure(adminR1(person, ip), cfg.r1Window());
+            long n = redis.recordFailure("nk:rl:adm:r2:" + person, cfg.r2Window());
+            if (n >= cfg.r2Threshold()) {
+                long steps = Math.min(20, n - cfg.r2Threshold());
+                long delay = Math.min(cfg.r2MaxDelay().toMillis(), cfg.r2InitialDelay().toMillis() << steps);
+                redis.notBefore(ADMIN_NB + person, Duration.ofMillis(delay), cfg.r2Window());
+            }
+            return null;
+        });
+    }
+
+    /** Etapa concluida (senha aceita, login completo): zera os contadores daquela pessoa. */
+    public void adminSuccess(String person, String ip) {
+        try {
+            redis.deleteKeys(adminR1(person, ip), "nk:rl:adm:r2:" + person, ADMIN_NB + person);
+        } catch (LimiterUnavailable e) {
+            LOG.warn("evento=limitador.indisponivel operacao=zerar_contadores_admin");
+        }
+    }
+
+    private static final String ADMIN_NB = "nk:rl:adm:nb:";
+
+    private static String adminR1(String person, String ip) {
+        return "nk:rl:adm:r1:" + person + ":" + ip;
+    }
+
     private void applyProgressiveDelay(String rule, UUID org, String identity, long failures, int threshold, Duration window) {
         if (failures >= threshold) {
             long steps = Math.min(20, failures - threshold);

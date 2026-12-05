@@ -1,0 +1,407 @@
+openapi: 3.1.0
+info:
+  title: Nekkora Admin API v1 (aplicativo administrativo interno)
+  version: 1.0.0-e1
+  description: >
+    API do aplicativo desktop Nekkora Admin (NEKKORA-ADMIN-001), servida pelo MESMO processo da Platform (nekkora-platform),
+    sob /api/admin/v1, com cadeia de seguranca, identidade, sessoes, chaves de MFA e historico PROPRIOS (migration 086).
+    Etapa E1: ativacao, login com MFA obrigatorio, codigos de recuperacao, confirmacao recente, sessao e troca de senha.
+    Metricas, usuarios, licencas, recuperacoes de clientes e auditoria vem nas etapas seguintes.
+
+    DESLIGADA por padrao (NEKKORA_ADMIN): desligada, todo /api/admin/** responde 404 {"error":"not_found"} antes da seguranca.
+    Nesta missao a producao nao recebe a chave.
+
+    Autenticacao: so Authorization: Bearer nkadm_<dev|prd>_<instancia>_<token>. Cookies da Platform sao ignorados aqui, e o token
+    administrativo nao autentica nenhuma rota da Platform. O token vale so no ambiente (desenvolvimento ou producao) e na instancia
+    (banco) que o emitiram. Nao existe rota de cadastro de administrador nem de permissoes: so o procedimento operacional
+    (ops/admin/admin-operador.sh). Erros no formato {"error": codigo, "reason": motivo opcional}; toda credencial ou sessao
+    invalida, vencida, de outro ambiente ou de outra instancia e o mesmo 401 admin_session_ended.
+
+    Prazos (D12, impostos pela API): sessao completa ate 8 h; encerra apos 15 min sem atividade HUMANA; uma sessao completa por
+    administrador por ambiente (abrir outra encerra a anterior); confirmacao recente vale 5 min. So as chamadas com o cabecalho
+    Nekkora-Admin-Interacao: humana renovam a atividade; GET /session nunca renova.
+servers:
+  - url: https://{host}
+    variables:
+      host: { default: localhost }
+security:
+  - adminBearer: []
+tags:
+  - name: Instancia
+  - name: Ativacao
+  - name: Autenticacao
+  - name: Sessao
+
+paths:
+  /api/admin/v1/instance:
+    get:
+      tags: [Instancia]
+      operationId: adminInstance
+      summary: Ambiente e instancia que esta API declara (o aplicativo confere antes de pedir credenciais)
+      security: []
+      responses:
+        '200':
+          description: Declaracao
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, contract, environment, instance]
+                properties:
+                  service: { type: string, const: nekkora-admin-api }
+                  contract: { type: string, const: nekkora-admin/1 }
+                  environment: { $ref: '#/components/schemas/Environment' }
+                  instance: { type: string, pattern: '^[0-9a-f]{12}$' }
+        '404': { $ref: '#/components/responses/Disabled' }
+
+  /api/admin/v1/auth/activation:
+    post:
+      tags: [Ativacao]
+      operationId: adminActivationBegin
+      summary: Inicia a ativacao de um administrador PROVISIONADO com o codigo de ativacao (uso unico, 24 h)
+      description: >
+        Sessao de ativacao (30 min) que so aceita a senha e o cadastro do fator. Codigo errado, vencido ou usado, e-mail
+        desconhecido ou administrador ja ativo: o mesmo 401, sem dizer o motivo. Nao cria identidade.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, activationCode]
+              properties:
+                email: { type: string, maxLength: 254 }
+                activationCode: { type: string, description: '20 caracteres base32, com ou sem hifens', maxLength: 64 }
+      responses:
+        '200': { $ref: '#/components/responses/Issued' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/admin/v1/auth/activation/password:
+    post:
+      tags: [Ativacao]
+      operationId: adminActivationPassword
+      summary: Define a senha na sessao de ativacao (12 a 128 caracteres, as 4 classes)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 12, maxLength: 128 }
+      responses:
+        '204': { description: Senha definida }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+
+  /api/admin/v1/auth/mfa/enrollment:
+    post:
+      tags: [Ativacao]
+      operationId: adminMfaEnrollmentStart
+      summary: Gera o segredo TOTP do administrador (sessao de ativacao com senha definida, ou sessao restrita de recuperacao)
+      description: >
+        O segredo e mostrado so ao proprio administrador, para cadastrar no autenticador. A sessao completa NAO troca o proprio
+        fator (403): troca so pela sessao restrita (codigo de recuperacao) ou pelo procedimento de emergencia.
+      responses:
+        '200':
+          description: Fator pendente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [otpauthUri, secret]
+                properties:
+                  otpauthUri: { type: string }
+                  secret: { type: string, pattern: '^[A-Z2-7]{32}$' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/admin/v1/auth/mfa/enrollment/confirm:
+    post:
+      tags: [Ativacao]
+      operationId: adminMfaEnrollmentConfirm
+      summary: Confirma o fator com um codigo; devolve os 10 codigos de recuperacao UMA vez e encerra a sessao (novo login)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Code' }
+      responses:
+        '200':
+          description: Fator confirmado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recoveryCodes, next]
+                properties:
+                  recoveryCodes:
+                    type: array
+                    minItems: 10
+                    maxItems: 10
+                    items: { type: string, pattern: '^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$' }
+                  next: { type: string, const: login }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/admin/v1/auth/login:
+    post:
+      tags: [Autenticacao]
+      operationId: adminLogin
+      summary: E-mail e senha; devolve o token do DESAFIO de MFA (5 min). Sem MFA nao ha sessao
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, maxLength: 254 }
+                password: { type: string, maxLength: 1024 }
+      responses:
+        '200':
+          description: Desafio
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Issued'
+                  - type: object
+                    required: [next]
+                    properties:
+                      next: { type: string, const: mfa }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/admin/v1/auth/mfa:
+    post:
+      tags: [Autenticacao]
+      operationId: adminLoginMfa
+      summary: Codigo TOTP com o token do desafio; devolve a sessao completa (8 h)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Code' }
+      responses:
+        '200': { $ref: '#/components/responses/Issued' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/admin/v1/auth/mfa/recovery:
+    post:
+      tags: [Autenticacao]
+      operationId: adminLoginRecoveryCode
+      summary: Codigo de recuperacao com o token do desafio; devolve a sessao RESTRITA (30 min), que so cadastra outro fator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recoveryCode]
+              properties:
+                recoveryCode: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: Sessao restrita
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Issued'
+                  - type: object
+                    required: [next]
+                    properties:
+                      next: { type: string, const: mfa_enrollment }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/admin/v1/auth/step-up:
+    post:
+      tags: [Sessao]
+      operationId: adminStepUp
+      summary: Confirmacao recente com um codigo TOTP na sessao completa (vale 5 min)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Code' }
+      responses:
+        '200':
+          description: Confirmado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stepUpUntil]
+                properties:
+                  stepUpUntil: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/admin/v1/auth/logout:
+    post:
+      tags: [Sessao]
+      operationId: adminLogout
+      summary: Encerra a sessao do token (qualquer tipo). Sempre 204
+      responses:
+        '204': { description: Encerrada (ou ja nao existia) }
+
+  /api/admin/v1/me:
+    get:
+      tags: [Sessao]
+      operationId: adminMe
+      summary: Administrador, ambiente, instancia, permissoes e prazos da sessao completa
+      parameters:
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: Sessao
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [admin, environment, instance, permissions, session]
+                properties:
+                  admin:
+                    type: object
+                    required: [id, email, displayName]
+                    properties:
+                      id: { type: string, format: uuid }
+                      email: { type: string }
+                      displayName: { type: string }
+                  environment: { $ref: '#/components/schemas/Environment' }
+                  instance: { type: string, pattern: '^[0-9a-f]{12}$' }
+                  permissions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Permission' }
+                  session: { $ref: '#/components/schemas/SessionTimes' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/admin/v1/session:
+    get:
+      tags: [Sessao]
+      operationId: adminSession
+      summary: Prazos da sessao completa. Consulta automatica - nunca renova a atividade
+      responses:
+        '200':
+          description: Prazos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionTimes' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/admin/v1/me/password:
+    post:
+      tags: [Sessao]
+      operationId: adminChangePassword
+      summary: Troca da propria senha (confirmacao recente + senha atual); encerra as outras sessoes do administrador
+      parameters:
+        - $ref: '#/components/parameters/Human'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, maxLength: 1024 }
+                newPassword: { type: string, minLength: 12, maxLength: 128 }
+      responses:
+        '204': { description: Trocada }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    adminBearer:
+      type: http
+      scheme: bearer
+      description: 'nkadm_<dev|prd>_<instancia 12 hex>_<32 bytes base64url>'
+  parameters:
+    Human:
+      name: Nekkora-Admin-Interacao
+      in: header
+      required: false
+      description: '"humana" quando a chamada responde a um clique ou tecla da pessoa; so assim a atividade e renovada'
+      schema: { type: string, enum: [humana] }
+  schemas:
+    Environment: { type: string, enum: [desenvolvimento, producao] }
+    Permission:
+      type: string
+      enum: [admin.metrics.read, admin.users.read, admin.licenses.read, admin.licenses.write, admin.access.password, admin.access.mfa,
+             admin.audit.read]
+    Code:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    Issued:
+      type: object
+      required: [token, tokenType, expiresIn]
+      properties:
+        token: { type: string, pattern: '^nkadm_(dev|prd)_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$' }
+        tokenType: { type: string, const: Bearer }
+        expiresIn: { type: integer }
+    SessionTimes:
+      type: object
+      required: [createdAt, expiresAt, idleExpiresAt, stepUpUntil]
+      properties:
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        idleExpiresAt: { type: string, format: date-time }
+        stepUpUntil: { type: [string, 'null'], format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, rate_limited, internal_error] }
+        reason:
+          type: string
+          enum: [admin_session_ended, admin_mfa_enrollment_required, admin_permission_required, step_up_required]
+  responses:
+    Issued:
+      description: Token emitido
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Issued' }
+    Unauthenticated:
+      description: 'Credencial ou codigo nao aceito (sempre a mesma resposta), ou sessao encerrada (reason admin_session_ended)'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    SessionEnded:
+      description: 'Sessao ausente, encerrada, vencida, de outro ambiente ou de outra instancia (reason admin_session_ended)'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: 'Sessao de ativacao ou restrita (admin_mfa_enrollment_required), sem permissao (admin_permission_required) ou sem confirmacao recente (step_up_required)'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Invalid:
+      description: 'invalid_request, sem motivo publicado: senha nova fora da politica ou senha atual que nao confere (o motivo fica so no log)'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Tentativas demais (Retry-After). Igual para conta existente e inexistente
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Disabled:
+      description: API administrativa desligada (NEKKORA_ADMIN ausente)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
