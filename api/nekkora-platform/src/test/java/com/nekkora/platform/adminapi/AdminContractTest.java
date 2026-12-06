@@ -74,7 +74,8 @@ class AdminContractTest {
         for (com.nekkora.core.web.ApiError e : Set.of(com.nekkora.core.web.ApiError.ADMIN_SESSION_ENDED,
                 com.nekkora.core.web.ApiError.ADMIN_MFA_ENROLLMENT_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_PERMISSION_REQUIRED,
                 com.nekkora.core.web.ApiError.STEP_UP_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_DISABLED,
-                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE)) {
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE,
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_NO_PASSWORD)) {
             assertThat(codes).contains(e.code());
             assertThat(reasons).contains(e.reason());
         }

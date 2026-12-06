@@ -306,6 +306,8 @@ public enum ApiError {
     ADMIN_RECOVERY_DISABLED(HttpStatus.CONFLICT, "conflict", "admin_recovery_disabled"),
     /** Nekkora Admin (ADMIN-003): a pessoa nao tem e-mail verificado (inclui cadastro pendente); nenhum link foi enviado. */
     ADMIN_RECOVERY_EMAIL_UNVERIFIED(HttpStatus.CONFLICT, "conflict", "admin_recovery_email_unverified"),
+    /** Nekkora Admin (ADMIN-003): o cadastro nao tem senha; a confirmacao do link recusaria sempre, entao nenhum link foi enviado. */
+    ADMIN_RECOVERY_NO_PASSWORD(HttpStatus.CONFLICT, "conflict", "admin_recovery_no_password"),
     /** Nekkora Admin (ADMIN-003): o cadastro da pessoa esta suspenso ou encerrado; nenhum link foi enviado. */
     ADMIN_RECOVERY_ACCOUNT_INACTIVE(HttpStatus.CONFLICT, "conflict", "admin_recovery_account_inactive"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "rate_limited"),

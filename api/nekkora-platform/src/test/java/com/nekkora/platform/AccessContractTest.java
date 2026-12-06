@@ -135,7 +135,7 @@ class AccessContractTest {
                 com.nekkora.core.web.ApiError.ADMIN_MFA_ENROLLMENT_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_PERMISSION_REQUIRED,
                 // ADMIN-003: publicados no contrato administrativo (nekkora-admin-v1.yaml)
                 com.nekkora.core.web.ApiError.ADMIN_RECOVERY_DISABLED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED,
-                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE);
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_NO_PASSWORD);
         for (com.nekkora.core.web.ApiError e : com.nekkora.core.web.ApiError.values()) {
             assertThat(codigos).as("codigo de erro publicado: " + e.code()).contains(e.code());
             if (e.reason() != null && !soDaMaquina.contains(e) && !soDoAdministrativo.contains(e)) {

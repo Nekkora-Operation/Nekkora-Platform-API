@@ -536,7 +536,8 @@ paths:
         '409':
           description: >
             admin_recovery_disabled (chave desligada), admin_recovery_email_unverified (sem e-mail verificado, inclui cadastro
-            pendente) ou admin_recovery_account_inactive (cadastro suspenso ou encerrado). Nada foi enviado nem registrado
+            pendente), admin_recovery_no_password (cadastro sem senha: o link nao teria efeito) ou admin_recovery_account_inactive
+            (cadastro suspenso ou encerrado). Nada foi enviado nem registrado
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -628,7 +629,7 @@ components:
         reason:
           type: string
           enum: [admin_session_ended, admin_mfa_enrollment_required, admin_permission_required, step_up_required, admin_recovery_disabled,
-                 admin_recovery_email_unverified, admin_recovery_account_inactive]
+                 admin_recovery_email_unverified, admin_recovery_no_password, admin_recovery_account_inactive]
   responses:
     Issued:
       description: Token emitido

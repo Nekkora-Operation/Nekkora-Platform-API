@@ -117,6 +117,11 @@ BEGIN
     IF v_verified IS NULL OR v_email IS NULL THEN
         RETURN jsonb_build_object('ok', false, 'motivo', 'email_nao_verificado');
     END IF;
+    -- sem credencial de senha a confirmacao (020) recusaria sempre: nao envia um link que nao pode funcionar. So a existencia da
+    -- linha (sem lock, sem ler o hash): a ordem de locks da 020 continua a mesma
+    IF NOT EXISTS (SELECT 1 FROM public.identity_credentials c WHERE c.identity_id = p_identity) THEN
+        RETURN jsonb_build_object('ok', false, 'motivo', 'sem_senha');
+    END IF;
     PERFORM 1 FROM public.identity_email_tokens t
      WHERE t.identity_id = p_identity AND t.purpose = 2 AND t.consumed_at IS NULL AND t.revoked_at IS NULL FOR UPDATE;
     v_t := pg_catalog.clock_timestamp();

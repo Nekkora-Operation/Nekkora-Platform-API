@@ -247,9 +247,18 @@ class AdminRecoveryIT extends AdminTestSupport {
         assertThat(rs.status()).isEqualTo(409);
         assertThat(rs.body()).isEqualTo("{\"error\":\"conflict\",\"reason\":\"admin_recovery_account_inactive\"}");
 
+        // ativa e verificada, mas SEM senha cadastrada: a confirmacao (020) recusaria sempre -> nao envia
+        String semSenha = emailCliente();
+        UUID ss = UUID.randomUUID();
+        exec("INSERT INTO identities (identity_id, email, display_name, status) VALUES (?, ?, 'Sem Senha', 1)", ss, semSenha);
+        exec("UPDATE identities SET email_verified_at = now(), status = 2 WHERE identity_id = ?", ss);
+        Res rss = iniciar(a, ss, UUID.randomUUID().toString());
+        assertThat(rss.status()).isEqualTo(409);
+        assertThat(rss.body()).isEqualTo("{\"error\":\"conflict\",\"reason\":\"admin_recovery_no_password\"}");
+
         assertThat(iniciar(a, UUID.randomUUID(), UUID.randomUUID().toString()).status()).isEqualTo(404);
-        assertThat(tokens(p) + tokens(s)).isZero();
-        assertThat(linksDoSuporte(pendente) + linksDoSuporte(suspensa)).isZero();
+        assertThat(tokens(p) + tokens(s) + tokens(ss)).isZero();
+        assertThat(linksDoSuporte(pendente) + linksDoSuporte(suspensa) + linksDoSuporte(semSenha)).isZero();
         assertThat(registros(adm.id())).isZero();
     }
 

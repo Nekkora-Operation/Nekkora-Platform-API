@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
  *
  * <p><b>Idempotencia:</b> a operacao (cabecalho {@code Nekkora-Admin-Operacao}) identifica o pedido; repetir a mesma operacao
  * devolve o mesmo registro ({@code already_issued}) sem outro token nem outro e-mail. Recusas (pessoa inexistente, pendente, sem
- * e-mail verificado, suspensa, encerrada; chave desligada; falta de confirmacao recente) nao emitem nada e nao gravam registro.
+ * e-mail verificado, sem senha cadastrada, suspensa, encerrada; chave desligada; falta de confirmacao recente) nao emitem nada e nao gravam registro.
  * Nunca registra em log o e-mail, o token, o link, o chamado nem a justificativa.
  */
 public final class AdminRecoveryService {
@@ -91,6 +91,7 @@ public final class AdminRecoveryService {
             LOG.info("evento=admin.recuperacao_senha_recusada admin={} usuario={} motivo={}", c.adminId(), identity, motivo);
             throw switch (motivo) {
                 case "inexistente" -> new ApiException(ApiError.NOT_FOUND, "admin_usuario_inexistente", null);
+                case "sem_senha" -> new ApiException(ApiError.ADMIN_RECOVERY_NO_PASSWORD, "admin_recuperacao_sem_senha", null);
                 case "pendente", "email_nao_verificado" -> new ApiException(ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED, "admin_recuperacao_" + motivo, null);
                 default -> new ApiException(ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE, "admin_recuperacao_" + motivo, null);
             };
