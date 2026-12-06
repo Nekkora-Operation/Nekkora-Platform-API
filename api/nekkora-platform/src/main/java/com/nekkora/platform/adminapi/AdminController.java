@@ -50,6 +50,7 @@ public class AdminController {
     public static final String METRICS_USERS = PREFIX + "/metrics/platform-users";
     public static final String USERS_SEARCH = PREFIX + "/platform-users/search";
     public static final String USER = PREFIX + "/platform-users/{id}";
+    public static final String ORGANIZATIONS = PREFIX + "/platform-organizations";
 
     public static final String HUMAN_HEADER = "Nekkora-Admin-Interacao";
     /** Identificador de UMA abertura de ficha feita pela pessoa (auditoria sem duplicar na repeticao da mesma requisicao). */
@@ -74,7 +75,7 @@ public class AdminController {
     }
 
     /** Busca por POST: o termo vai no corpo, nunca na URL (que costuma ir para logs de proxy e balanceador). */
-    public record SearchRequest(String query, Integer page, Integer pageSize) {
+    public record SearchRequest(String query, Integer page, Integer pageSize, String status, String organizationId, String membershipStatus) {
     }
 
     private final AdminAuthService service;
@@ -218,7 +219,15 @@ public class AdminController {
     public ResponseEntity<Map<String, Object>> searchUsers(@RequestBody(required = false) SearchRequest b, HttpServletRequest req) {
         open();
         return noStore(users.search(bearer(req), human(req), USERS_SEARCH, b == null ? null : b.query(), b == null ? null : b.page(),
-                b == null ? null : b.pageSize()));
+                b == null ? null : b.pageSize(), b == null ? null : b.status(), b == null ? null : b.organizationId(),
+                b == null ? null : b.membershipStatus()));
+    }
+
+    /** Organizacoes para o filtro da busca de usuarios (admin.users.read). */
+    @GetMapping(ORGANIZATIONS)
+    public ResponseEntity<Map<String, Object>> organizations(HttpServletRequest req) {
+        open();
+        return noStore(users.organizations(bearer(req), human(req), ORGANIZATIONS));
     }
 
     @GetMapping(USER)

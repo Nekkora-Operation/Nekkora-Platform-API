@@ -214,6 +214,95 @@ class AdminUsersIT extends AdminTestSupport {
         assertThat(out.getAll()).doesNotContainIgnoringCase(marca).doesNotContainIgnoringCase(email);
     }
 
+    private static Res filtrar(App a, String query, int page, int size, String extras) {
+        return a.post(AdminController.USERS_SEARCH, "{\"query\":" + JSON.writeValueAsString(query) + ",\"page\":" + page + ",\"pageSize\":" + size
+                + (extras.isEmpty() ? "" : "," + extras) + "}");
+    }
+
+    private static List<String> nomes(Res r) {
+        List<String> l = new ArrayList<>();
+        body(r).path("items").forEach(i -> l.add(i.path("displayName").asString()));
+        return l;
+    }
+
+    @Test
+    void filtrosDeSituacaoOrganizacaoEVinculoCombinamComOTermoEPaginam() {
+        Active adm = newActiveAdmin(List.of("admin.users.read"));
+        App a = login(adm);
+        String marca = "Filtro" + UUID.randomUUID().toString().substring(0, 6);
+        Org oa = newOrganization();
+        Org ob = newOrganization();
+        exec("UPDATE organizations SET name = ? WHERE organization_id = ?", marca + " Org A", oa.id());
+        exec("UPDATE organizations SET name = ? WHERE organization_id = ?", marca + " Org B", ob.id());
+        TestUser xa = internalUser(oa, true, 2);
+        TestUser ya = internalUser(oa, true, 2);
+        TestUser zb = externalUser(ob, newClient(ob), null);
+        TestUser yb = internalUser(ob, true, 2);
+        UUID x = identity(marca + " X", "x-" + UUID.randomUUID().toString().substring(0, 8) + "@cliente.test", 2, "2026-03-03T10:00:00Z");
+        UUID y = identity(marca + " Y", "y-" + UUID.randomUUID().toString().substring(0, 8) + "@cliente.test", 2, "2026-03-02T10:00:00Z");
+        UUID z = identity(marca + " Z", "z-" + UUID.randomUUID().toString().substring(0, 8) + "@cliente.test", 1, "2026-03-01T10:00:00Z");
+        identity(marca + " Sem Vinculo", "w-" + UUID.randomUUID().toString().substring(0, 8) + "@cliente.test", 2, "2026-02-01T10:00:00Z");
+        link(x, xa.id());
+        link(y, ya.id());
+        link(y, yb.id());
+        link(z, zb.id());
+        // Y: vinculo SUSPENSO na A (o cadastro continua ativo) e ativo na B
+        exec("UPDATE organization_memberships SET status = 3 WHERE user_id = ?", ya.id());
+
+        assertThat(nomes(filtrar(a, marca, 1, 10, ""))).containsExactly(marca + " X", marca + " Y", marca + " Z", marca + " Sem Vinculo");
+        // situacao do cadastro
+        assertThat(nomes(filtrar(a, marca, 1, 10, "\"status\":\"pending\""))).containsExactly(marca + " Z");
+        assertThat(nomes(filtrar(a, marca, 1, 10, "\"status\":\"active\""))).containsExactly(marca + " X", marca + " Y", marca + " Sem Vinculo");
+        // organizacao
+        String orgA = "\"organizationId\":\"" + oa.id() + "\"";
+        assertThat(nomes(filtrar(a, marca, 1, 10, orgA))).containsExactly(marca + " X", marca + " Y");
+        // vinculo na organizacao, separado da situacao do cadastro
+        assertThat(nomes(filtrar(a, marca, 1, 10, orgA + ",\"membershipStatus\":\"suspended\""))).containsExactly(marca + " Y");
+        assertThat(nomes(filtrar(a, marca, 1, 10, orgA + ",\"membershipStatus\":\"active\""))).containsExactly(marca + " X");
+        assertThat(nomes(filtrar(a, marca, 1, 10, "\"organizationId\":\"" + ob.id() + "\",\"membershipStatus\":\"active\"")))
+                .containsExactly(marca + " Y", marca + " Z");
+        // combinados: termo + situacao + organizacao + vinculo
+        assertThat(nomes(filtrar(a, marca + " Y", 1, 10, orgA + ",\"status\":\"active\",\"membershipStatus\":\"suspended\""))).containsExactly(marca + " Y");
+        assertThat(n(body(filtrar(a, marca, 1, 10, orgA + ",\"status\":\"pending\"")), "total")).isZero();
+        // paginacao com filtros: total do filtro e pagina 2
+        JsonNode p2 = body(filtrar(a, marca, 2, 1, orgA));
+        assertThat(n(p2, "total")).isEqualTo(2);
+        assertThat(p2.path("items").get(0).path("displayName").asString()).isEqualTo(marca + " Y");
+        // termo sem filtro de organizacao continua igual com organizacao vazia (null)
+        assertThat(n(body(filtrar(a, marca, 1, 10, "\"organizationId\":null,\"status\":null,\"membershipStatus\":null")), "total")).isEqualTo(4);
+
+        // validacao na API
+        assertThat(filtrar(a, marca, 1, 10, "\"membershipStatus\":\"active\"").status()).isEqualTo(400);
+        assertThat(filtrar(a, marca, 1, 10, "\"status\":\"suspended\"").status()).isEqualTo(400);
+        assertThat(filtrar(a, marca, 1, 10, "\"status\":\"qualquer\"").status()).isEqualTo(400);
+        assertThat(filtrar(a, marca, 1, 10, "\"organizationId\":\"nao-e-uuid\"").status()).isEqualTo(400);
+        assertThat(filtrar(a, marca, 1, 10, orgA + ",\"membershipStatus\":\"x\"").status()).isEqualTo(400);
+        // organizacao inexistente: sem resultado (nao revela nada)
+        assertThat(n(body(filtrar(a, marca, 1, 10, "\"organizationId\":\"" + UUID.randomUUID() + "\"")), "total")).isZero();
+
+        // lista de organizacoes para o filtro
+        Res orgs = a.get(AdminController.ORGANIZATIONS);
+        assertThat(orgs.status()).isEqualTo(200);
+        JsonNode lo = body(orgs);
+        assertThat(lo.path("truncated").asBoolean()).isFalse();
+        List<String> achadas = new ArrayList<>();
+        lo.path("items").forEach(o -> {
+            if (o.path("name").asString().startsWith(marca)) {
+                achadas.add(o.path("name").asString() + "|" + o.path("status").asString() + "|" + o.path("id").asString());
+                Set<String> c = new TreeSet<>();
+                o.propertyNames().forEach(c::add);
+                assertThat(c).containsExactlyInAnyOrder("id", "name", "status");
+            }
+        });
+        assertThat(achadas).containsExactly(marca + " Org A|active|" + oa.id(), marca + " Org B|active|" + ob.id());
+        assertThat(value("SELECT count(*) FROM admin_events WHERE detail::text ILIKE ?", "%" + marca + "%")).isEqualTo("0");
+
+        // so com admin.users.read
+        App m = login(newActiveAdmin(List.of("admin.metrics.read")));
+        assertThat(m.get(AdminController.ORGANIZATIONS)).isEqualTo(new Res(403, PERMISSION));
+        assertThat(new App().get(AdminController.ORGANIZATIONS)).isEqualTo(new Res(401, SESSION_ENDED));
+    }
+
     // ------------------------------------------------------------------ permissoes
 
     @Test

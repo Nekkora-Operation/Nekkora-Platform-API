@@ -366,7 +366,9 @@ paths:
       description: >
         POST para o termo ficar fora da URL. Termo vazio = todos; um UUID = o identificador exato; senao, trecho do nome ou do
         e-mail, sem diferenciar maiusculas (% e _ sao literais). Ordem estavel: cadastro mais recente primeiro, desempate pelo
-        identificador. O termo nao e registrado em log nem na auditoria.
+        identificador. O termo nao e registrado em log nem na auditoria. Filtros opcionais, combinados com o termo (E): status (situacao
+        do CADASTRO: active ou pending), organizationId (pessoas com conta naquela organizacao) e membershipStatus (situacao do
+        VINCULO naquela organizacao; so com organizationId, senao 400). total conta os resultados do termo com os filtros.
       parameters:
         - $ref: '#/components/parameters/Human'
       requestBody:
@@ -379,6 +381,9 @@ paths:
                 query: { type: string, maxLength: 100 }
                 page: { type: integer, minimum: 1, default: 1 }
                 pageSize: { type: integer, minimum: 1, maximum: 50, default: 25 }
+                status: { type: [string, 'null'], enum: [active, pending, null] }
+                organizationId: { type: [string, 'null'], format: uuid }
+                membershipStatus: { type: [string, 'null'], enum: [pending, active, suspended, revoked, null], description: 'exige organizationId' }
               description: 'page * pageSize <= 10000'
       responses:
         '200':
@@ -397,6 +402,37 @@ paths:
                   pageSize: { type: integer }
                   total: { type: integer, description: 'resultados do termo' }
         '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/admin/v1/platform-organizations:
+    get:
+      tags: [Usuarios]
+      operationId: adminPlatformOrganizations
+      summary: Organizacoes para o filtro da busca de usuarios (admin.users.read), por nome; no maximo 1.000
+      parameters:
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: Organizacoes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, truncated]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 1000
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, name, status]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        status: { type: string, enum: [active, suspended, closed, unknown] }
+                  truncated: { type: boolean, description: 'havia mais de 1.000 organizacoes' }
         '401': { $ref: '#/components/responses/SessionEnded' }
         '403': { $ref: '#/components/responses/Forbidden' }
 

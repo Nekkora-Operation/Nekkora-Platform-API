@@ -58,10 +58,22 @@ public final class AdminUsersRepository {
                         rs.getObject("computed_at", OffsetDateTime.class).toInstant())).optional()));
     }
 
+    /** Filtros da busca (nulos = sem filtro): situacao do cadastro, organizacao e situacao do vinculo nela. */
+    public record Filters(Short status, UUID organization, Short linkStatus) {
+        public static final Filters NONE = new Filters(null, null, null);
+    }
+
     /** {@code {"total": n, "items": [...]}}; vazio = sessao invalida. */
-    public Optional<JsonNode> search(String tokenHash, String env, String query, int page, int pageSize) {
-        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_users_search(?, ?, ?, ?, ?)::text")
-                .params(tokenHash, env, query, page, pageSize).query(String.class).single())));
+    public Optional<JsonNode> search(String tokenHash, String env, String query, int page, int pageSize, Filters f) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql(
+                "SELECT public.admin_users_search(?, ?, ?, ?, ?, ?::smallint, ?::uuid, ?::smallint)::text")
+                .params(tokenHash, env, query, page, pageSize, f.status(), f.organization(), f.linkStatus()).query(String.class).single())));
+    }
+
+    /** {@code {"items": [{id, name, status}], "truncated": bool}}; vazio = sessao invalida. */
+    public Optional<JsonNode> organizations(String tokenHash, String env) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_organizations_list(?, ?)::text")
+                .params(tokenHash, env).query(String.class).single())));
     }
 
     /** Ficha montada no banco. Vazio = sessao invalida; {@link Detail#found()} falso = usuario inexistente (sem evento). */

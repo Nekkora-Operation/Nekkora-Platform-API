@@ -52,7 +52,13 @@ public final class AdminUsersService {
         return r;
     }
 
-    public Map<String, Object> search(String token, boolean human, String route, String query, Integer page, Integer pageSize) {
+    /**
+     * Busca com filtros opcionais que combinam com o termo: {@code status} (situacao do cadastro: active ou pending),
+     * {@code organizationId} e {@code membershipStatus} (situacao do vinculo naquela organizacao: active, pending, suspended ou
+     * revoked; so com organizationId).
+     */
+    public Map<String, Object> search(String token, boolean human, String route, String query, Integer page, Integer pageSize,
+                                      String status, String organizationId, String membershipStatus) {
         AdminRepository.Current c = auth.requireFull(token, human, route);
         auth.requirePermission(token, c, USERS_PERMISSION, route);
         String q = query == null ? "" : query.strip();
@@ -61,8 +67,25 @@ public final class AdminUsersService {
         if (q.length() > MAX_QUERY || p < 1 || size < 1 || size > MAX_PAGE_SIZE || (long) p * size > MAX_POSITION || q.chars().anyMatch(Character::isISOControl)) {
             throw ApiException.invalid("admin_busca_parametros");
         }
+        Short st = status == null ? null : switch (status) {
+            case "active" -> (short) 2;
+            case "pending" -> (short) 1;
+            default -> throw ApiException.invalid("admin_busca_situacao");
+        };
+        UUID org = organizationId == null ? null : uuid(organizationId, "admin_busca_organizacao");
+        Short link = membershipStatus == null ? null : switch (membershipStatus) {
+            case "pending" -> (short) 1;
+            case "active" -> (short) 2;
+            case "suspended" -> (short) 3;
+            case "revoked" -> (short) 4;
+            default -> throw ApiException.invalid("admin_busca_vinculo");
+        };
+        if (link != null && org == null) {
+            throw ApiException.invalid("admin_busca_vinculo_sem_organizacao");
+        }
+        AdminUsersRepository.Filters f = new AdminUsersRepository.Filters(st, org, link);
         JsonNode n = guarded(token, c, USERS_PERMISSION, route,
-                () -> repo.search(auth.sessionHashOf(token), env(), q, p, size).orElseThrow(AdminUsersService::ended));
+                () -> repo.search(auth.sessionHashOf(token), env(), q, p, size, f).orElseThrow(AdminUsersService::ended));
         List<Map<String, Object>> items = new ArrayList<>();
         for (JsonNode i : n.path("items")) {
             Map<String, Object> it = new LinkedHashMap<>();
@@ -78,6 +101,26 @@ public final class AdminUsersService {
         r.put("page", p);
         r.put("pageSize", size);
         r.put("total", n.path("total").asLong());
+        return r;
+    }
+
+    /** Organizacoes para o filtro da busca (nome e situacao), por nome; no maximo 1.000. */
+    public Map<String, Object> organizations(String token, boolean human, String route) {
+        AdminRepository.Current c = auth.requireFull(token, human, route);
+        auth.requirePermission(token, c, USERS_PERMISSION, route);
+        JsonNode n = guarded(token, c, USERS_PERMISSION, route,
+                () -> repo.organizations(auth.sessionHashOf(token), env()).orElseThrow(AdminUsersService::ended));
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (JsonNode o : n.path("items")) {
+            Map<String, Object> it = new LinkedHashMap<>();
+            it.put("id", o.path("id").asString());
+            it.put("name", o.path("name").asString());
+            it.put("status", organizationStatus(o.path("status").asInt()));
+            items.add(it);
+        }
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("items", items);
+        r.put("truncated", n.path("truncated").asBoolean(false));
         return r;
     }
 

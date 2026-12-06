@@ -35,8 +35,9 @@
 --
 -- REVERSAO (manual, com a mesma elevacao):
 --   BEGIN;
---   DROP FUNCTION public.admin_users_metrics(text, text), public.admin_users_search(text, text, text, integer, integer),
---                 public.admin_user_detail(text, text, uuid, uuid), public.admin_permission_held(uuid, text);
+--   DROP FUNCTION public.admin_users_metrics(text, text), public.admin_users_search(text, text, text, integer, integer, smallint, uuid, smallint),
+--                 public.admin_user_detail(text, text, uuid, uuid), public.admin_organizations_list(text, text),
+--                 public.admin_permission_held(uuid, text);
 --   DROP INDEX public.ux_admin_events_usuario_consultado;
 --   (politicas admin_owner_read e privilegios de coluna concedidos a nekkora_admin_owner nas tabelas listadas acima: DROP POLICY
 --    e REVOKE SELECT; a restricao de event_type volta a lista da 086 so se nao houver evento 'usuario_consultado')
@@ -131,10 +132,16 @@ END;
 $$;
 
 -- Busca paginada (admin.users.read). Termo: vazio = todos; um UUID = o identificador exato; senao, trecho do nome ou do e-mail
--- (sem diferenciar maiusculas; % e _ do termo sao literais). Ordem estavel: cadastro mais recente primeiro, desempate pelo id.
--- Pagina de 1 a 50 itens; no maximo 10.000 posicoes. Devolve {"sessao", "total", "items"}; total = resultados do termo.
--- Sessao invalida: {"sessao": false} (sem erro, para nao desfazer o registro de expiracao). Parametro invalido: 22023.
-CREATE FUNCTION public.admin_users_search(p_token_hash TEXT, p_environment TEXT, p_query TEXT, p_page INTEGER, p_page_size INTEGER)
+-- (sem diferenciar maiusculas; % e _ do termo sao literais). Filtros que combinam com o termo (E):
+--   p_status       situacao do CADASTRO (identities.status): NULL = todos; 2 ativos; 1 pendentes (os estados que o produto produz);
+--   p_organization pessoas com conta naquela organizacao (identity_users -> users.organization_id); NULL = todas;
+--   p_link_status  situacao do VINCULO naquela organizacao (organization_memberships ou client_memberships .status, 1..4);
+--                  so com p_organization (senao 22023). E separado da situacao do cadastro.
+-- Ordem estavel: cadastro mais recente primeiro, desempate pelo id. Pagina de 1 a 50 itens; no maximo 10.000 posicoes.
+-- Devolve {"sessao", "total", "items"}; total = resultados do termo com os filtros. Sessao invalida: {"sessao": false} (sem erro,
+-- para nao desfazer o registro de expiracao). Parametro invalido: 22023.
+CREATE FUNCTION public.admin_users_search(p_token_hash TEXT, p_environment TEXT, p_query TEXT, p_page INTEGER, p_page_size INTEGER,
+                                          p_status SMALLINT, p_organization UUID, p_link_status SMALLINT)
 RETURNS JSONB
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -146,7 +153,9 @@ DECLARE
     v_items JSONB;
 BEGIN
     IF p_page IS NULL OR p_page < 1 OR p_page_size IS NULL OR p_page_size NOT BETWEEN 1 AND 50
-       OR (p_page::bigint * p_page_size) > 10000 OR length(v_q) > 100 THEN
+       OR (p_page::bigint * p_page_size) > 10000 OR length(v_q) > 100
+       OR (p_status IS NOT NULL AND p_status NOT IN (1, 2))
+       OR (p_link_status IS NOT NULL AND (p_link_status NOT BETWEEN 1 AND 4 OR p_organization IS NULL)) THEN
         RAISE EXCEPTION 'admin: parametros de busca invalidos' USING ERRCODE = '22023';
     END IF;
     s := public.admin_session_require(p_token_hash, p_environment, ARRAY[3]::smallint[], false);
@@ -162,20 +171,52 @@ BEGIN
         -- escape do LIKE: '!' (o termo e literal: !, % e _ digitados nao sao curingas)
         v_like := '%' || replace(replace(replace(lower(v_q), '!', '!!'), '%', '!%'), '_', '!_') || '%';
     END IF;
-    SELECT count(*) INTO v_total FROM public.identities i
-     WHERE (v_id IS NULL OR i.identity_id = v_id)
-       AND (v_like IS NULL OR lower(i.display_name) LIKE v_like ESCAPE '!' OR lower(i.email) LIKE v_like ESCAPE '!');
-    SELECT coalesce(jsonb_agg(jsonb_build_object('id', x.identity_id, 'displayName', x.display_name, 'email', x.email,
-                                                 'status', x.status, 'createdAt', x.created_at) ORDER BY x.created_at DESC, x.identity_id DESC),
+    WITH alvo AS (
+        SELECT i.identity_id, i.display_name, i.email, i.status, i.created_at
+          FROM public.identities i
+         WHERE (v_id IS NULL OR i.identity_id = v_id)
+           AND (v_like IS NULL OR lower(i.display_name) LIKE v_like ESCAPE '!' OR lower(i.email) LIKE v_like ESCAPE '!')
+           AND (p_status IS NULL OR i.status = p_status)
+           AND (p_organization IS NULL OR EXISTS (
+                   SELECT 1 FROM public.identity_users iu
+                     JOIN public.users u ON u.user_id = iu.user_id
+                     LEFT JOIN public.organization_memberships om ON om.user_id = u.user_id AND om.organization_id = u.organization_id
+                     LEFT JOIN public.client_memberships cm ON cm.user_id = u.user_id AND cm.organization_id = u.organization_id
+                    WHERE iu.identity_id = i.identity_id AND u.organization_id = p_organization
+                      AND (p_link_status IS NULL OR coalesce(om.status, cm.status) = p_link_status)))
+    )
+    SELECT (SELECT count(*) FROM alvo),
+           coalesce((SELECT jsonb_agg(jsonb_build_object('id', x.identity_id, 'displayName', x.display_name, 'email', x.email,
+                                                         'status', x.status, 'createdAt', x.created_at) ORDER BY x.created_at DESC, x.identity_id DESC)
+                       FROM (SELECT * FROM alvo ORDER BY created_at DESC, identity_id DESC
+                              LIMIT p_page_size OFFSET (p_page - 1) * p_page_size) x), '[]'::jsonb)
+      INTO v_total, v_items;
+    RETURN jsonb_build_object('sessao', true, 'total', v_total, 'items', v_items);
+END;
+$$;
+
+-- Organizacoes para o filtro da busca (admin.users.read): identificador, nome e situacao, por nome. No maximo 1.000; "truncated"
+-- diz se havia mais. Inclui a organizacao interna (decisao P1 de 06/12: incluida por padrao).
+CREATE FUNCTION public.admin_organizations_list(p_token_hash TEXT, p_environment TEXT) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    s public.admin_sessions;
+    v_items JSONB;
+    v_total BIGINT;
+BEGIN
+    s := public.admin_session_require(p_token_hash, p_environment, ARRAY[3]::smallint[], false);
+    IF s.session_id IS NULL THEN
+        RETURN jsonb_build_object('sessao', false);
+    END IF;
+    IF NOT public.admin_permission_held(s.admin_id, 'admin.users.read') THEN
+        RAISE EXCEPTION 'admin: sem permissao' USING ERRCODE = '42501';
+    END IF;
+    SELECT count(*) INTO v_total FROM public.organizations;
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', o.organization_id, 'name', o.name, 'status', o.status) ORDER BY o.name, o.organization_id),
                     '[]'::jsonb)
       INTO v_items
-      FROM (SELECT i.identity_id, i.display_name, i.email, i.status, i.created_at
-              FROM public.identities i
-             WHERE (v_id IS NULL OR i.identity_id = v_id)
-               AND (v_like IS NULL OR lower(i.display_name) LIKE v_like ESCAPE '!' OR lower(i.email) LIKE v_like ESCAPE '!')
-             ORDER BY i.created_at DESC, i.identity_id DESC
-             LIMIT p_page_size OFFSET (p_page - 1) * p_page_size) x;
-    RETURN jsonb_build_object('sessao', true, 'total', v_total, 'items', v_items);
+      FROM (SELECT organization_id, name, status FROM public.organizations ORDER BY name, organization_id LIMIT 1000) o;
+    RETURN jsonb_build_object('sessao', true, 'items', v_items, 'truncated', v_total > 1000);
 END;
 $$;
 
@@ -243,8 +284,8 @@ $$;
 DO $$
 DECLARE
     f TEXT;
-    v_platform TEXT[] := ARRAY['public.admin_users_metrics(text, text)', 'public.admin_users_search(text, text, text, integer, integer)',
-                               'public.admin_user_detail(text, text, uuid, uuid)'];
+    v_platform TEXT[] := ARRAY['public.admin_users_metrics(text, text)', 'public.admin_users_search(text, text, text, integer, integer, smallint, uuid, smallint)',
+                               'public.admin_user_detail(text, text, uuid, uuid)', 'public.admin_organizations_list(text, text)'];
     v_internal TEXT[] := ARRAY['public.admin_permission_held(uuid, text)'];
 BEGIN
     FOREACH f IN ARRAY v_platform || v_internal LOOP
@@ -265,7 +306,8 @@ DECLARE
 BEGIN
     FOR p IN SELECT q.oid, q.proname, q.proowner, q.prosecdef, q.proconfig FROM pg_proc q
               WHERE q.pronamespace = 'public'::regnamespace
-                AND q.proname IN ('admin_users_metrics', 'admin_users_search', 'admin_user_detail', 'admin_permission_held') LOOP
+                AND q.proname IN ('admin_users_metrics', 'admin_users_search', 'admin_user_detail', 'admin_organizations_list',
+                                  'admin_permission_held') LOOP
         IF pg_get_userbyid(p.proowner) <> 'nekkora_admin_owner' OR NOT p.prosecdef
            OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'], false) OR has_function_privilege('public', p.oid, 'EXECUTE') THEN
             RAISE EXCEPTION '087: funcao % fora do padrao', p.proname;
