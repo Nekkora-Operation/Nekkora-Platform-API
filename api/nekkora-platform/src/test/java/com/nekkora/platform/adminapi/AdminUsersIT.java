@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * NEKKORA-ADMIN-002: visao geral (admin.metrics.read), busca e ficha (admin.users.read) dos usuarios da Platform pela API real,
- * com o banco real (087). O banco e compartilhado com as outras classes: os totais sao conferidos por DIFERENCA (antes/depois do
+ * com o banco real (083). O banco e compartilhado com as outras classes: os totais sao conferidos por DIFERENCA (antes/depois do
  * cenario sintetico desta classe). Dados sinteticos; nenhum e-mail e enviado.
  */
 @ExtendWith(OutputCaptureExtension.class)

@@ -1,12 +1,13 @@
 -- Nekkora Platform - IDENTIDADE ADMINISTRATIVA do aplicativo Nekkora Admin (NEKKORA-ADMIN-001, etapa E1, migration ADM-A).
 -- Proposta e decisoes da titular (05/12/2026): admin-001/PROPOSTA.md, secoes 3 a 6 e decisoes D3, D4, D5, D6, D10 e D12.
 --
--- CANDIDATA ate a aprovacao do PR. Depende da 081. NUMERO PROVISORIO 086, conferido em 05/12 contra a dev (4775c1a; a maior era
--- 081): 082 a 085 estao reservadas pela proposta da CATALOGO-SALDO-001 (nao implementada). A implantacao exige numeracao
--- contigua: se a 082 ainda nao existir no merge, esta migration e renumerada sem mudar o conteudo (decisao D10).
+-- CANDIDATA ate a aprovacao do PR. Depende da 081. NUMERO 082 (era o provisorio 082): renumerada em 06/12 pela PUBLICACAO-003,
+-- conforme a decisao D10 (numeracao contigua na implantacao; a 082 nao existia na dev 4775c1a, cuja maior era a 081). So o numero
+-- e as citacoes mudaram; a logica e a mesma. A reserva 082-085 da proposta da CATALOGO-SALDO-001 (E2/E3, nao autorizadas)
+-- passa a valer a partir do proximo numero livre quando aquelas etapas forem abertas.
 --
 -- *** ELEVACAO: cria um papel (nekkora_admin_owner) e funcoes SECURITY DEFINER desse dono. Exige a janela de SUPERUSER do
--- *** migrador (db/bootstrap/aplicar_como_migrador.sh, padrao com 086). AUTORIZADA SO EM LABORATORIO. A janela em homologacao
+-- *** migrador (db/bootstrap/aplicar_como_migrador.sh, padrao com 082). AUTORIZADA SO EM LABORATORIO. A janela em homologacao
 -- *** e producao (ops/homologacao/implantacao/elevacao.txt) NAO faz parte desta migration nem deste PR e nao foi pedida.
 --
 -- POR QUE UM DONO PROPRIO: administradores internos NAO sao usuarios da Platform. Nada aqui le ou escreve identities, users,
@@ -48,14 +49,14 @@ BEGIN;
 DO $$
 BEGIN
     IF to_regclass('public.catalog_offers') IS NULL OR NOT EXISTS (SELECT 1 FROM public.permissions WHERE code = 'demand.request') THEN
-        RAISE EXCEPTION '086 exige a 081 aplicada';
+        RAISE EXCEPTION '082 exige a 081 aplicada';
     END IF;
     IF to_regclass('public.admin_identities') IS NOT NULL THEN
-        RAISE EXCEPTION '086: admin_identities ja existe';
+        RAISE EXCEPTION '082: admin_identities ja existe';
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nekkora_admin_owner'
                   AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolcanlogin)) THEN
-        RAISE EXCEPTION '086: papel nekkora_admin_owner pre-existente com atributo indevido';
+        RAISE EXCEPTION '082: papel nekkora_admin_owner pre-existente com atributo indevido';
     END IF;
 END;
 $$;
@@ -77,7 +78,7 @@ CREATE TABLE public.admin_instance (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 COMMENT ON TABLE public.admin_instance IS
-    'Identificador desta instancia da API administrativa (086). Gerado uma vez, entra no token e em cada sessao: um token emitido '
+    'Identificador desta instancia da API administrativa (082). Gerado uma vez, entra no token e em cada sessao: um token emitido '
     'em outro banco (outro laboratorio ou outro ambiente) nao e aceito aqui.';
 INSERT INTO public.admin_instance DEFAULT VALUES;
 
@@ -92,7 +93,7 @@ CREATE TABLE public.admin_identities (
     CHECK ((status = 3) = (deactivated_at IS NOT NULL))
 );
 COMMENT ON TABLE public.admin_identities IS
-    'Administradores internos do Nekkora Admin (086). Independentes de identities e users: o mesmo e-mail pode existir como cliente. '
+    'Administradores internos do Nekkora Admin (082). Independentes de identities e users: o mesmo e-mail pode existir como cliente. '
     'status: 1 provisionado (aguarda ativacao), 2 ativo, 3 desativado (definitivo). So o procedimento operacional cria e desativa.';
 CREATE UNIQUE INDEX ux_admin_identities_email_vigente ON public.admin_identities (email) WHERE status <> 3;
 
@@ -101,7 +102,7 @@ CREATE TABLE public.admin_credentials (
     password_hash TEXT CHECK (password_hash IS NULL OR password_hash LIKE '$argon2id$%'),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
-COMMENT ON TABLE public.admin_credentials IS 'Senha do administrador (086), so o hash Argon2id. Nula depois de uma recuperacao de acesso.';
+COMMENT ON TABLE public.admin_credentials IS 'Senha do administrador (082), so o hash Argon2id. Nula depois de uma recuperacao de acesso.';
 
 CREATE TABLE public.admin_permissions (
     admin_id    UUID NOT NULL REFERENCES public.admin_identities (admin_id) ON DELETE RESTRICT,
@@ -114,7 +115,7 @@ CREATE TABLE public.admin_permissions (
     CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
 );
 COMMENT ON TABLE public.admin_permissions IS
-    'Permissoes por administrador (086, matriz D4). Atribuidas e retiradas SO pelo procedimento operacional; a retirada fica registrada.';
+    'Permissoes por administrador (082, matriz D4). Atribuidas e retiradas SO pelo procedimento operacional; a retirada fica registrada.';
 CREATE UNIQUE INDEX ux_admin_permissions_vigente ON public.admin_permissions (admin_id, permission) WHERE revoked_at IS NULL;
 
 CREATE TABLE public.admin_activation_codes (
@@ -129,7 +130,7 @@ CREATE TABLE public.admin_activation_codes (
     CHECK (expires_at > issued_at)
 );
 COMMENT ON TABLE public.admin_activation_codes IS
-    'Codigos de ativacao (086, D6): so o SHA-256. purpose 1 primeira ativacao, 2 recuperacao de acesso. Uso unico, 24 h; reemitir revoga o anterior.';
+    'Codigos de ativacao (082, D6): so o SHA-256. purpose 1 primeira ativacao, 2 recuperacao de acesso. Uso unico, 24 h; reemitir revoga o anterior.';
 
 CREATE TABLE public.admin_mfa_factors (
     factor_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -143,7 +144,7 @@ CREATE TABLE public.admin_mfa_factors (
     last_used_step BIGINT
 );
 COMMENT ON TABLE public.admin_mfa_factors IS
-    'Fator TOTP do administrador (086): segredo cifrado com a chave PROPRIA do Admin (nunca a dos clientes). Um fator confirmado e '
+    'Fator TOTP do administrador (082): segredo cifrado com a chave PROPRIA do Admin (nunca a dos clientes). Um fator confirmado e '
     'nao invalidado por administrador. last_used_step: anti-reuso do codigo.';
 CREATE UNIQUE INDEX ux_admin_mfa_factor_vigente ON public.admin_mfa_factors (admin_id) WHERE confirmed_at IS NOT NULL AND invalidated_at IS NULL;
 
@@ -156,7 +157,7 @@ CREATE TABLE public.admin_recovery_codes (
     PRIMARY KEY (admin_id, code_hash)
 );
 COMMENT ON TABLE public.admin_recovery_codes IS
-    'Codigos de recuperacao do administrador (086, D5): so o SHA-256, uso unico. Um codigo so abre a sessao RESTRITA ao novo '
+    'Codigos de recuperacao do administrador (082, D5): so o SHA-256, uso unico. Um codigo so abre a sessao RESTRITA ao novo '
     'cadastro do fator; nenhuma funcao administrativa.';
 
 CREATE TABLE public.admin_sessions (
@@ -177,7 +178,7 @@ CREATE TABLE public.admin_sessions (
     CHECK ((ended_at IS NULL) = (end_reason IS NULL))
 );
 COMMENT ON TABLE public.admin_sessions IS
-    'Sessoes administrativas (086). kind: 1 ativacao (so senha e cadastro do fator), 2 desafio de MFA (so o codigo), 3 completa, '
+    'Sessoes administrativas (082). kind: 1 ativacao (so senha e cadastro do fator), 2 desafio de MFA (so o codigo), 3 completa, '
     '4 restrita de recuperacao (so o novo cadastro do fator). Token so como SHA-256. Instancia e ambiente reconferidos a cada uso.';
 CREATE UNIQUE INDEX ux_admin_sessions_completa_vigente ON public.admin_sessions (admin_id, instance_id) WHERE kind = 3 AND ended_at IS NULL;
 CREATE INDEX ix_admin_sessions_admin_abertas ON public.admin_sessions (admin_id) WHERE ended_at IS NULL;
@@ -204,7 +205,7 @@ CREATE TABLE public.admin_events (
     CHECK (source = 'api' OR (executor IS NOT NULL AND ticket IS NOT NULL AND reason IS NOT NULL))
 );
 COMMENT ON TABLE public.admin_events IS
-    'Historico dos atos administrativos (086), so acrescimo. source procedimento: provisionamento, permissoes, desativacao e '
+    'Historico dos atos administrativos (082), so acrescimo. source procedimento: provisionamento, permissoes, desativacao e '
     'reemissao, com executor, chamado e motivo. source api: autenticacao, sessao e recusas. Nunca senha, token, segredo ou codigo.';
 CREATE INDEX ix_admin_events_admin ON public.admin_events (admin_id, occurred_at DESC);
 
@@ -215,9 +216,9 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.admin_events_append_only() FROM PUBLIC;
-CREATE TRIGGER trg_086_admin_events_no_update BEFORE UPDATE OR DELETE ON public.admin_events
+CREATE TRIGGER trg_082_admin_events_no_update BEFORE UPDATE OR DELETE ON public.admin_events
     FOR EACH ROW EXECUTE FUNCTION public.admin_events_append_only();
-CREATE TRIGGER trg_086_admin_events_no_truncate BEFORE TRUNCATE ON public.admin_events
+CREATE TRIGGER trg_082_admin_events_no_truncate BEFORE TRUNCATE ON public.admin_events
     FOR EACH STATEMENT EXECUTE FUNCTION public.admin_events_append_only();
 
 -- Nada e apagado em nenhuma tabela admin_*
@@ -874,45 +875,45 @@ BEGIN
               WHERE q.pronamespace = 'public'::regnamespace AND q.proname LIKE 'admin\_%' AND q.proname <> 'admin_events_append_only' LOOP
         IF pg_get_userbyid(p.proowner) <> 'nekkora_admin_owner' OR NOT p.prosecdef
            OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'], false) OR has_function_privilege('public', p.oid, 'EXECUTE') THEN
-            RAISE EXCEPTION '086: funcao % fora do padrao', p.proname;
+            RAISE EXCEPTION '082: funcao % fora do padrao', p.proname;
         END IF;
         IF (p.proname LIKE 'admin\_op\_%' OR p.proname IN ('admin_event', 'admin_end_sessions', 'admin_session_require'))
            = has_function_privilege('nekkora_platform', p.oid, 'EXECUTE') THEN
-            RAISE EXCEPTION '086: EXECUTE da Platform fora do previsto em %', p.proname;
+            RAISE EXCEPTION '082: EXECUTE da Platform fora do previsto em %', p.proname;
         END IF;
     END LOOP;
     IF (SELECT count(*) FROM pg_proc q WHERE q.pronamespace = 'public'::regnamespace AND q.proname LIKE 'admin\_%') <> 28 THEN
-        RAISE EXCEPTION '086: esperadas 28 funcoes admin_* (17 da Platform, 6 do procedimento, 4 internas e o gatilho)';
+        RAISE EXCEPTION '082: esperadas 28 funcoes admin_* (17 da Platform, 6 do procedimento, 4 internas e o gatilho)';
     END IF;
     SELECT string_agg(r || ':' || q.proname, ', ') INTO v_bad
       FROM pg_proc q, unnest(ARRAY['nekkora_portal', 'nekkora_ingestion', 'nekkora_provisioning', 'nekkora_agent_gateway']) r
      WHERE q.pronamespace = 'public'::regnamespace AND q.proname LIKE 'admin\_%' AND to_regrole(r) IS NOT NULL
        AND has_function_privilege(r, q.oid, 'EXECUTE');
-    IF v_bad IS NOT NULL THEN RAISE EXCEPTION '086: EXECUTE indevido: %', v_bad; END IF;
+    IF v_bad IS NOT NULL THEN RAISE EXCEPTION '082: EXECUTE indevido: %', v_bad; END IF;
     -- nenhum papel de servico alcanca as tabelas admin_* direto
     FOREACH t IN ARRAY ARRAY['admin_instance', 'admin_identities', 'admin_credentials', 'admin_permissions', 'admin_activation_codes',
                              'admin_mfa_factors', 'admin_recovery_codes', 'admin_sessions', 'admin_events'] LOOP
         SELECT string_agg(r, ', ') INTO v_bad FROM unnest(ARRAY['nekkora_platform', 'nekkora_portal', 'nekkora_ingestion', 'nekkora_provisioning']) r
          WHERE to_regrole(r) IS NOT NULL AND has_table_privilege(r, 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE');
-        IF v_bad IS NOT NULL THEN RAISE EXCEPTION '086: % alcanca %', v_bad, t; END IF;
+        IF v_bad IS NOT NULL THEN RAISE EXCEPTION '082: % alcanca %', v_bad, t; END IF;
         IF has_table_privilege('nekkora_admin_owner', 'public.' || t, 'DELETE') THEN
-            RAISE EXCEPTION '086: o dono nao apaga (%)', t;
+            RAISE EXCEPTION '082: o dono nao apaga (%)', t;
         END IF;
     END LOOP;
     -- o dono novo: sem atributos e sem alcance nas tabelas dos clientes
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nekkora_admin_owner'
                   AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolcanlogin)) THEN
-        RAISE EXCEPTION '086: nekkora_admin_owner com atributo indevido';
+        RAISE EXCEPTION '082: nekkora_admin_owner com atributo indevido';
     END IF;
     FOREACH t IN ARRAY ARRAY['identities', 'identity_sessions', 'identity_credentials', 'identity_mfa_factors', 'users', 'user_sessions',
                              'user_credentials', 'organizations', 'organization_licenses'] LOOP
         IF to_regclass('public.' || t) IS NOT NULL AND has_table_privilege('nekkora_admin_owner', 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE') THEN
-            RAISE EXCEPTION '086: nekkora_admin_owner alcanca %', t;
+            RAISE EXCEPTION '082: nekkora_admin_owner alcanca %', t;
         END IF;
     END LOOP;
     -- nasce sem administrador
     IF EXISTS (SELECT 1 FROM public.admin_identities) THEN
-        RAISE EXCEPTION '086: administrador criado pela migration';
+        RAISE EXCEPTION '082: administrador criado pela migration';
     END IF;
 END;
 $$;

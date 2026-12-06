@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NEKKORA-ADMIN-001 - procedimento operacional dos ADMINISTRADORES INTERNOS do Nekkora Admin (migration 086).
+# NEKKORA-ADMIN-001 - procedimento operacional dos ADMINISTRADORES INTERNOS do Nekkora Admin (migration 082).
 # Procedimento completo: ops/admin/PROCEDIMENTO-ADMINISTRADORES.md.
 #
 #   admin-operador.sh consultar         <e-mail>
@@ -10,7 +10,7 @@
 #   admin-operador.sh reativar-acesso   <e-mail> <executor> <chamado> <motivo>     (EMERGENCIA: administrador ativo)
 #
 # E o UNICO caminho para criar, mudar permissoes, desativar e recuperar administradores: a API e o aplicativo nao cadastram
-# ninguem. Cada ato roda como o MIGRADOR (SET LOCAL ROLE migrador_nekkora), que so executa as funcoes admin_op_* da 086; o
+# ninguem. Cada ato roda como o MIGRADOR (SET LOCAL ROLE migrador_nekkora), que so executa as funcoes admin_op_* da 082; o
 # banco exige executor, chamado e motivo e grava o ato em admin_events (fonte "procedimento", com o usuario do sistema).
 #
 # CODIGO DE ATIVACAO (D6): gerado AQUI, no terminal de quem executa (20 caracteres base32, 100 bits), mostrado UMA vez nesta saida.

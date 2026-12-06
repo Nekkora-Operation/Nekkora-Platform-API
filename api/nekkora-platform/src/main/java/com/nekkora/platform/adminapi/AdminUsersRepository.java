@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Leitura dos usuarios da Platform para o Nekkora Admin (087): so as funcoes {@code admin_users_metrics}, {@code admin_users_search}
+ * Leitura dos usuarios da Platform para o Nekkora Admin (083): so as funcoes {@code admin_users_metrics}, {@code admin_users_search}
  * e {@code admin_user_detail}, que reconferem DENTRO DO BANCO a sessao completa (instancia, ambiente, prazos) e a permissao do
  * administrador. A Platform nao le nenhuma tabela de cliente aqui; a busca e a ficha chegam montadas pelo banco, so com os campos
  * de suporte.
