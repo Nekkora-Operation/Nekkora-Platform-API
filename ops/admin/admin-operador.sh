@@ -13,25 +13,55 @@
 # ninguem. Cada ato roda como o MIGRADOR (SET LOCAL ROLE migrador_nekkora), que so executa as funcoes admin_op_* da 082; o
 # banco exige executor, chamado e motivo e grava o ato em admin_events (fonte "procedimento", com o usuario do sistema).
 #
-# CODIGO DE ATIVACAO (D6): gerado AQUI, no terminal de quem executa (20 caracteres base32, 100 bits), mostrado UMA vez nesta saida.
-# O banco recebe so o SHA-256; o codigo nao e gravado em arquivo, log nem evidencia. Vale 24 h e uma vez; reemitir invalida o
-# anterior. Entregar a pessoa pelo canal combinado (D6), nunca por e-mail ou chamado.
+# CODIGO DE ATIVACAO (D6): 20 caracteres base32 (100 bits), mostrado UMA vez. O banco recebe so o SHA-256; o codigo nao e gravado
+# em arquivo, log nem evidencia. Vale 24 h e uma vez; reemitir invalida o anterior. Entregar a pessoa pelo canal combinado (D6),
+# nunca por e-mail ou chamado.
+#   - laboratorio: gerado AQUI e mostrado nesta saida (ou, se NEKKORA_ADMIN_CODIGO_SHA256 vier definido, usado so o hash);
+#   - producao (PUBLICACAO-003): NUNCA gerado nem mostrado aqui. Quem entrega o codigo gera no PROPRIO computador com
+#     ops/admin/gerar-codigo-ativacao.sh (o codigo aparece so naquele terminal) e passa so o hash em NEKKORA_ADMIN_CODIGO_SHA256.
+#     Assim o codigo nao passa pelo SSM, pelos logs do servidor, por conversas nem por relatorios.
 #
-# AMBIENTE: nesta etapa SO LABORATORIO (NEKKORA_PG_CONTAINER = container PostgreSQL do laboratorio). Producao NAO esta habilitada
-# (NEKKORA-ADMIN-001: o acesso administrativo de producao fica desabilitado): o script recusa rodar sem o container de laboratorio.
+# DESTINO (NEKKORA_ADMIN_DESTINO, padrao laboratorio):
+#   laboratorio  NEKKORA_PG_CONTAINER = container PostgreSQL do laboratorio. Recusa o cluster de producao (cluster_name).
+#   producao     SO no host de producao (/opt/nekkora/host/compose.producao.yml), pelo mesmo caminho do migrar.sh (docker compose
+#                exec -T postgres, socket local). Exige cluster_name = nekkora-producao e a API com NEKKORA_ADMIN ligada nao e
+#                pre-requisito (o procedimento so mexe no banco). Habilitar a producao e decisao da titular (PUBLICACAO-003).
+# Conexao: pelo socket local do container, como o administrador do cluster; CADA ato roda numa transacao com SET LOCAL ROLE
+# migrador_nekkora, que so executa as funcoes admin_op_* (nenhuma instrucao do ato roda como superusuario).
 #
-# Evidencia: um arquivo por ato em $NEKKORA_ADMIN_EVIDENCIAS (padrao ./evidencias-admin), com quem, chamado, motivo, quando,
-# usuario do sistema e o retrato depois do ato, mais o SHA-256 do arquivo. Sem senha, codigo, segredo ou token.
+# Evidencia: um arquivo por ato em $NEKKORA_ADMIN_EVIDENCIAS (laboratorio: padrao ./evidencias-admin; producao: padrao
+# /srv/nekkora/evidencias-admin, no volume de dados, 700), com quem, chamado, motivo, quando, usuario do sistema e o retrato
+# depois do ato, mais o SHA-256 do arquivo. Sem senha, codigo, segredo ou token. Contem e-mail e nome do administrador.
 set -euo pipefail
 falha() { echo "ERRO: $*" >&2; exit 1; }
 
-[ -n "${NEKKORA_PG_CONTAINER:-}" ] || falha "so laboratorio nesta etapa: defina NEKKORA_PG_CONTAINER (producao nao habilitada - NEKKORA-ADMIN-001)"
-case "$NEKKORA_PG_CONTAINER" in *prod*|*producao*) falha "container com nome de producao recusado" ;; esac
-EVID="${NEKKORA_ADMIN_EVIDENCIAS:-./evidencias-admin}"
+DESTINO="${NEKKORA_ADMIN_DESTINO:-laboratorio}"
 OS_USER="$(id -un 2>/dev/null || echo desconhecido)@$(hostname 2>/dev/null || echo host)"
-
-adm() { MSYS_NO_PATHCONV=1 docker exec -i "$NEKKORA_PG_CONTAINER" sh -c \
-            'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${NEKKORA_DB:-nekkora}" "$@"' -- "$@"; }
+PSQL='PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${NEKKORA_DB:-nekkora}" "$@"'
+case "$DESTINO" in
+    laboratorio)
+        [ -n "${NEKKORA_PG_CONTAINER:-}" ] || falha "laboratorio: defina NEKKORA_PG_CONTAINER (container PostgreSQL do laboratorio)"
+        case "$NEKKORA_PG_CONTAINER" in *prod*|*producao*) falha "container com nome de producao recusado no destino laboratorio" ;; esac
+        EVID="${NEKKORA_ADMIN_EVIDENCIAS:-./evidencias-admin}"
+        ALVO="container $NEKKORA_PG_CONTAINER"
+        adm() { MSYS_NO_PATHCONV=1 docker exec -i "$NEKKORA_PG_CONTAINER" sh -c "$PSQL" -- "$@"; } ;;
+    producao)
+        HOST_DIR="${NEKKORA_HOST_DIR:-/opt/nekkora/host}"
+        [ -f "$HOST_DIR/compose.producao.yml" ] || falha "producao: rode no host de producao ($HOST_DIR/compose.producao.yml ausente)"
+        [ -z "${NEKKORA_PG_CONTAINER:-}" ] || falha "producao: nao use NEKKORA_PG_CONTAINER (o alvo e o compose de producao)"
+        [ -f /opt/nekkora/revisao.env ] && { set -a; . /opt/nekkora/revisao.env; set +a; }   # NEKKORA_API_COMMIT (interpolacao do compose)
+        EVID="${NEKKORA_ADMIN_EVIDENCIAS:-/srv/nekkora/evidencias-admin}"
+        ALVO="producao ($HOST_DIR/compose.producao.yml)"
+        adm() { (cd "$HOST_DIR" && docker compose -f compose.producao.yml exec -T postgres sh -c "$PSQL" -- "$@"); } ;;
+    *) falha "NEKKORA_ADMIN_DESTINO: laboratorio ou producao" ;;
+esac
+# o banco confirma o destino: o cluster de producao tem cluster_name=nekkora-producao (compose.producao.yml)
+CLUSTER="$(adm -c 'SHOW cluster_name' | tr -d '\r')" || falha "sem conexao com o banco ($ALVO)"
+case "$DESTINO:$CLUSTER" in
+    laboratorio:nekkora-producao) falha "o banco de $ALVO e o cluster de PRODUCAO: recusado no destino laboratorio" ;;
+    producao:nekkora-producao) ;;
+    producao:*) falha "producao: cluster_name '$CLUSTER' diferente de nekkora-producao" ;;
+esac
 # como o migrador, numa transacao: SQL (stdin) entre BEGIN; SET LOCAL ROLE ...; e COMMIT
 mig() { { echo "BEGIN;"; echo "SET LOCAL ROLE migrador_nekkora;"; cat; echo "COMMIT;"; } | adm "$@"; }
 
@@ -44,7 +74,16 @@ perms_ok() { local p; IFS=',' read -ra P <<<"$1"; [ "${#P[@]}" -ge 1 ] || falha 
                  admin.metrics.read|admin.users.read|admin.licenses.read|admin.licenses.write|admin.access.password|admin.access.mfa|admin.audit.read) ;;
                  *) falha "permissao desconhecida: $p (matriz D4)" ;; esac; done; }
 
-novo_codigo() {   # 20 caracteres de A-Z2-7 (uniformes: tr descarta o resto) -> XXXXX-XXXXX-XXXXX-XXXXX
+novo_codigo() {   # define CODIGO_HASH (e, so no laboratorio sem hash externo, CODIGO para mostrar)
+    if [ -n "${NEKKORA_ADMIN_CODIGO_SHA256:-}" ]; then
+        [[ "$NEKKORA_ADMIN_CODIGO_SHA256" =~ ^[0-9a-f]{64}$ ]] || falha "NEKKORA_ADMIN_CODIGO_SHA256: 64 hexadecimais minusculos"
+        CODIGO=""; CODIGO_HASH="$NEKKORA_ADMIN_CODIGO_SHA256"; return
+    fi
+    [ "$DESTINO" = laboratorio ] || falha "producao: o codigo e gerado no computador de quem entrega (ops/admin/gerar-codigo-ativacao.sh); informe so NEKKORA_ADMIN_CODIGO_SHA256"
+    novo_codigo_local
+}
+
+novo_codigo_local() {   # 20 caracteres de A-Z2-7 (uniformes: tr descarta o resto) -> XXXXX-XXXXX-XXXXX-XXXXX
     # leitura FINITA de /dev/urandom: "tr </dev/urandom | head" termina com SIGPIPE (141) e o pipefail abortaria o script
     local c="" i
     for i in 1 2 3 4 5 6 7 8; do
@@ -76,15 +115,19 @@ SQL
 }
 
 evidencia() {   # evidencia <ato> <e-mail> <executor> <chamado> <motivo>
-    mkdir -p "$EVID"
+    (umask 077; mkdir -p "$EVID")
     local f; f="$EVID/$(date -u +%Y%m%dT%H%M%SZ)-$1-$(printf '%s' "$2" | sha256sum | cut -c1-8).txt"
     { echo "ato: $1"; echo "quando: $(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "executor: $3"; echo "chamado: $4"; echo "motivo: $5"
-      echo "usuario do sistema: $OS_USER"; echo "container: $NEKKORA_PG_CONTAINER"; echo "retrato depois do ato:"; retrato "$2"; } > "$f"
+      echo "usuario do sistema: $OS_USER"; echo "destino: $DESTINO ($ALVO)"; echo "retrato depois do ato:"; retrato "$2"; } > "$f"
     sha256sum "$f" | cut -c1-64 > "$f.sha256"
     echo "evidencia: $f"
 }
 
 mostrar_codigo() {
+    if [ -z "$CODIGO" ]; then
+        echo "codigo de ativacao: o informado pelo hash (gerado e mostrado so no computador de quem entrega; nada exibido aqui)"
+        return
+    fi
     echo "============================================================"
     echo "CODIGO DE ATIVACAO (mostrado UMA vez; nao e gravado; vale 24 h, uso unico):"
     echo "    $CODIGO"
