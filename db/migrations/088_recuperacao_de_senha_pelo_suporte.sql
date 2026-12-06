@@ -15,10 +15,9 @@
 -- COMO FUNCIONA (o administrador nunca ve nem define a senha; nunca ve o token nem o link):
 --   * admin_password_recovery_start (dono nekkora_admin_owner; EXECUTE so da Platform): sessao COMPLETA desta instancia e ambiente,
 --     permissao admin.access.password, CONFIRMACAO RECENTE (5 min, a mesma da troca de senha do administrador), chamado e
---     justificativa (10 a 500). CHAMADO (decisao da titular em 06/12): opcional; em branco, o banco gera SUP-<n> pela sequencia
+--     justificativa (10 a 500). CHAMADO (decisao da titular em 06/12): SEMPRE gerado pelo banco, SUP-<n> da sequencia
 --     admin_support_ticket_seq, unica para as acoes do suporte, SO depois de todas as conferencias e recusas (cancelado ou recusado
---     nao gasta numero; a repeticao da mesma operacao devolve o chamado ja gravado). Informado, vale o texto (2 a 64), exceto o
---     formato SUP-<numero>, reservado a sequencia. Chama a funcao de identidade abaixo e grava admin_events 'recuperacao_senha_iniciada' com
+--     nao gasta numero; a repeticao da mesma operacao devolve o chamado ja gravado). Chamado vindo do cliente e recusado (22023). Chama a funcao de identidade abaixo e grava admin_events 'recuperacao_senha_iniciada' com
 --     administrador, sessao, ambiente, instancia, chamado, justificativa, usuario e operacao.
 --   * identity_password_recovery_by_support (dono nekkora_identity_owner; EXECUTE SO do dono administrativo): sob o lock da
 --     identidade, exige ACTIVE com e-mail verificado; revoga os tokens de recuperacao vivos (publicos ou do suporte); grava o novo
@@ -155,15 +154,14 @@ RETURNS JSONB
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     s public.admin_sessions;
-    v_ticket TEXT := btrim(coalesce(p_ticket, ''));
+    v_ticket TEXT;
     v_reason TEXT := btrim(coalesce(p_reason, ''));
     v_prev public.admin_events;
     v JSONB;
     v_event BIGINT;
 BEGIN
-    IF p_identity IS NULL OR p_operation IS NULL OR (v_ticket <> '' AND length(v_ticket) NOT BETWEEN 2 AND 64)
-       OR v_ticket ~* '^SUP-[0-9]+$' OR length(v_reason) NOT BETWEEN 10 AND 500
-       OR v_ticket ~ '[[:cntrl:]]' OR v_reason ~ '[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]' THEN
+    IF p_identity IS NULL OR p_operation IS NULL OR p_ticket IS NOT NULL OR length(v_reason) NOT BETWEEN 10 AND 500
+       OR v_reason ~ '[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]' THEN
         RAISE EXCEPTION 'admin: parametros da recuperacao invalidos' USING ERRCODE = '22023';
     END IF;
     s := public.admin_session_require(p_token_hash, p_environment, ARRAY[3]::smallint[], false);
@@ -191,9 +189,7 @@ BEGIN
         RETURN jsonb_build_object('sessao', true, 'recusa', v ->> 'motivo');
     END IF;
     -- so aqui, com tudo conferido e o link emitido: chamado gerado (a recusa acima nao gasta numero)
-    IF v_ticket = '' THEN
-        v_ticket := 'SUP-' || nextval('public.admin_support_ticket_seq');
-    END IF;
+    v_ticket := 'SUP-' || nextval('public.admin_support_ticket_seq');
     v_event := public.admin_event('recuperacao_senha_iniciada', 'api', s.admin_id, s.session_id, p_environment,
                                   jsonb_build_object('usuario', p_identity::text, 'operacao', p_operation::text),
                                   NULL, NULL, v_ticket, v_reason);
@@ -211,7 +207,7 @@ REVOKE ALL ON FUNCTION public.admin_password_recovery_start(text, text, uuid, uu
 GRANT EXECUTE ON FUNCTION public.admin_password_recovery_start(text, text, uuid, uuid, text, text, text, integer, uuid) TO nekkora_platform;
 COMMENT ON FUNCTION public.admin_password_recovery_start(text, text, uuid, uuid, text, text, text, integer, uuid) IS
     'ADMIN-003: recuperacao de senha de cliente iniciada pelo suporte; permissao admin.access.password, confirmacao recente, chamado '
-    '(em branco: SUP-<n> gerado), '
+    '(SUP-<n> sempre gerado), '
     'justificativa; idempotente por operacao; sessoes do cliente so encerradas na confirmacao (D9)';
 
 -- === 6. Invariantes ===

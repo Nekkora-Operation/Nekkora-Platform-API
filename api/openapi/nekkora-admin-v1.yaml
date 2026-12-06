@@ -480,9 +480,9 @@ paths:
       description: >
         NEKKORA-ADMIN-003 (decisao D9). Envia um link de uso unico (30 min) SO para o e-mail verificado da pessoa, lido no banco; o
         administrador nunca ve nem define a senha, o token ou o link. Iniciar nao encerra as sessoes do cliente: elas sao encerradas
-        quando ele confirma a senha nova; o MFA nao muda. Chamado opcional: em branco ou ausente, a API gera SUP-<n> (sequencia unica
-        do suporte, so quando o link e emitido); informado, de 2 a 64, exceto o formato SUP-<numero>, reservado. Justificativa (10 a
-        500) obrigatoria. Chamado e justificativa ficam no evento
+        quando ele confirma a senha nova; o MFA nao muda. O chamado e SEMPRE gerado pela API: SUP-<n> (sequencia unica do suporte, so
+        quando o link e emitido); nao e enviado pelo aplicativo. Justificativa (10 a 500) obrigatoria. Chamado e justificativa ficam
+        no evento
         recuperacao_senha_iniciada com administrador, sessao, ambiente, usuario e operacao. Repetir a mesma operacao (falha de rede)
         devolve o mesmo registro (already_issued) sem novo envio. Chave propria nekkora.admin.recuperacao-senha, desligada por padrao
         (409 admin_recovery_disabled); ligada, abre tambem a confirmacao publica do link sem abrir o pedido publico.
@@ -506,7 +506,6 @@ paths:
               additionalProperties: false
               required: [reason]
               properties:
-                ticket: { type: [string, 'null'], maxLength: 64, description: 'chamado do atendimento; em branco ou ausente, a API gera SUP-<n>; SUP-<numero> digitado e recusado (400)' }
                 reason: { type: string, minLength: 10, maxLength: 500, description: 'justificativa e verificacao feita' }
       responses:
         '200':
@@ -519,7 +518,7 @@ paths:
                 required: [status, event, ticket, registeredAt, expiresAt, operation]
                 properties:
                   status: { type: string, enum: [issued, already_issued] }
-                  ticket: { type: string, description: 'chamado gravado no registro (o informado ou o SUP-<n> gerado)' }
+                  ticket: { type: string, pattern: '^SUP-[0-9]+$', description: 'chamado gerado pela API e gravado no registro' }
                   event: { type: integer, description: 'numero do registro em admin_events' }
                   registeredAt: { type: string, format: date-time }
                   expiresAt: { type: [string, 'null'], format: date-time, description: 'validade do link (so em issued)' }

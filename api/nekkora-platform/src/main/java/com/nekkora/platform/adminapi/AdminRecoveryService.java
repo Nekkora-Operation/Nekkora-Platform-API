@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * Recuperacao de senha de cliente INICIADA PELO SUPORTE (NEKKORA-ADMIN-003, migration 088; decisao D9 de 06/12).
  *
- * <p>O administrador escolhe a pessoa na ficha e informa a justificativa e, se quiser, o chamado (em branco, o banco gera SUP-&lt;n&gt;); precisa de {@code admin.access.password} e de
+ * <p>O administrador escolhe a pessoa na ficha e informa a justificativa (o chamado SUP-&lt;n&gt; e sempre gerado pelo banco); precisa de {@code admin.access.password} e de
  * confirmacao recente (5 min). A API gera o token de uso unico (30 min), o banco grava so o HASH sob o lock da identidade (revogando
  * os links vivos) e o e-mail sai NA MESMA transacao, so para o e-mail verificado da pessoa, lido no banco. O administrador nunca ve
  * nem define a senha, o token ou o link. As sessoes do cliente continuam ate ele CONFIRMAR a senha nova (020), e o MFA nao muda.
@@ -35,9 +35,6 @@ public final class AdminRecoveryService {
 
     private static final Logger LOG = LoggerFactory.getLogger(AdminRecoveryService.class);
     public static final String PERMISSION = "admin.access.password";
-    static final int MAX_TICKET = 64;
-    /** Formato dos chamados gerados pela API (sequencia do suporte); digitado pela pessoa, e recusado. */
-    static final java.util.regex.Pattern RESERVED_TICKET = java.util.regex.Pattern.compile("(?i)SUP-[0-9]+");
     static final int MIN_REASON = 10;
     static final int MAX_REASON = 500;
 
@@ -63,19 +60,16 @@ public final class AdminRecoveryService {
         }
         UUID identity = uuid(id, "admin_usuario_identificador");
         UUID op = uuid(operation, "admin_operacao_identificador");
-        String t = ticket == null ? "" : ticket.strip();
         String r = reason == null ? "" : reason.strip();
-        // chamado em branco: o banco gera SUP-<n> so quando o link e emitido
-        if ((!t.isEmpty() && (t.length() < 2 || t.length() > MAX_TICKET)) || t.chars().anyMatch(Character::isISOControl)
-                || RESERVED_TICKET.matcher(t).matches()
-                || r.length() < MIN_REASON || r.length() > MAX_REASON || r.chars().anyMatch(ch -> Character.isISOControl(ch) && ch != '\n' && ch != '\r' && ch != '\t')) {
+        // o chamado e sempre gerado pelo banco (SUP-<n>, so quando o link e emitido): vindo do cliente, e recusado
+        if (ticket != null || r.length() < MIN_REASON || r.length() > MAX_REASON || r.chars().anyMatch(ch -> Character.isISOControl(ch) && ch != '\n' && ch != '\r' && ch != '\t')) {
             throw ApiException.invalid("admin_recuperacao_parametros");
         }
         String raw = Tokens.newToken();
         String hash = Tokens.sha256Hex(raw);
         JsonNode n;
         try {
-            n = repo.passwordRecovery(auth.sessionHashOf(token), auth.settings().environment(), identity, op, t.isEmpty() ? null : t, r, hash,
+            n = repo.passwordRecovery(auth.sessionHashOf(token), auth.settings().environment(), identity, op, null, r, hash,
                     (int) validity.toSeconds(), correlation(), (j, issued) -> mail.record(j, new MailIntents.Intent(
                             MailSender.Kind.PASSWORD_RECOVERY_SUPPORT, null, issued.path("email").asString(), raw, "suporte:" + hash)))
                     .orElseThrow(() -> new ApiException(ApiError.ADMIN_SESSION_ENDED, "admin_sessao", null));

@@ -72,7 +72,7 @@ class AdminRecoveryIT extends AdminTestSupport {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + a.basePort
                 + AdminController.USER_PASSWORD_RECOVERY.replace("{id}", usuario.toString())))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString("{\"ticket\":" + (chamado == null ? "null" : "\"" + chamado + "\"") + ",\"reason\":"
+                .POST(HttpRequest.BodyPublishers.ofString("{" + (chamado == null ? "" : "\"ticket\":\"" + chamado + "\",") + "\"reason\":"
                         + (justificativa == null ? "null" : "\"" + justificativa + "\"") + "}"));
         if (operacao != null) {
             b.header(AdminController.OPERATION_HEADER, operacao);
@@ -81,7 +81,7 @@ class AdminRecoveryIT extends AdminTestSupport {
     }
 
     private static Res iniciar(App a, UUID usuario, String operacao) {
-        return iniciar(a, usuario, operacao, "CH-2026-0042", "Cliente pediu ajuda pelo canal de suporte com o e-mail cadastrado");
+        return iniciar(a, usuario, operacao, null, "Cliente pediu ajuda pelo canal de suporte com o e-mail cadastrado");
     }
 
     private List<com.nekkora.platform.PlatformTestBase.SentMessage> mails(String email) {
@@ -147,7 +147,7 @@ class AdminRecoveryIT extends AdminTestSupport {
         // auditoria: administrador, sessao, ambiente, chamado, justificativa, usuario e operacao; nada do e-mail nem do token
         assertThat(value("SELECT environment || '|' || source || '|' || ticket || '|' || (session_id IS NOT NULL) || '|' || (detail ->> 'usuario') || '|'"
                 + " || (detail ->> 'operacao') FROM admin_events WHERE admin_id = ? AND event_type = 'recuperacao_senha_iniciada'", adm.id()))
-                .isEqualTo("desenvolvimento|api|CH-2026-0042|true|" + cliente + "|" + op);
+                .matches("desenvolvimento\\|api\\|SUP-[0-9]+\\|true\\|" + cliente + "\\|" + op);
         assertThat(value("SELECT reason FROM admin_events WHERE admin_id = ? AND event_type = 'recuperacao_senha_iniciada'", adm.id()))
                 .isEqualTo("Cliente pediu ajuda pelo canal de suporte com o e-mail cadastrado");
         assertThat(value("SELECT count(*) FROM admin_events WHERE detail::text ILIKE ? OR detail::text ILIKE ?", "%" + email + "%", "%" + token + "%"))
@@ -169,7 +169,7 @@ class AdminRecoveryIT extends AdminTestSupport {
         assertThat(confirmar(token, "Senha#Outra-Tentativa3").status()).as("uso unico").isEqualTo(400);
 
         // nada sensivel no log: token, e-mail, chamado, justificativa
-        assertThat(out.getAll()).doesNotContain(token).doesNotContain(email).doesNotContain("CH-2026-0042")
+        assertThat(out.getAll()).doesNotContain(token).doesNotContain(email).doesNotContain("SUP-")
                 .doesNotContain("canal de suporte com o e-mail");
     }
 
@@ -189,7 +189,7 @@ class AdminRecoveryIT extends AdminTestSupport {
         assertThat(r2.status()).isEqualTo(200);
         assertThat(r2.field("status")).isEqualTo("already_issued");
         assertThat(r2.field("event")).isEqualTo(evento);
-        assertThat(r2.field("ticket")).isEqualTo("CH-2026-0042");
+        assertThat(r2.field("ticket")).isEqualTo(r1.field("ticket")).matches("SUP-[0-9]+");
         assertThat(linksDoSuporte(email)).as("sem envio duplicado").isEqualTo(1);
         assertThat(tokens(cliente)).isEqualTo(1);
         assertThat(registros(adm.id())).isEqualTo(1);
@@ -216,7 +216,7 @@ class AdminRecoveryIT extends AdminTestSupport {
     }
 
     @Test
-    void chamadoEmBrancoGeraSupSequencialSoQuandoOLinkEEmitido(CapturedOutput out) {
+    void chamadoSempreGeradoSupSequencialSoQuandoOLinkEEmitido(CapturedOutput out) {
         String email = emailCliente();
         UUID cliente = clienteAtivo(email);
         Active adm = newActiveAdmin(List.of("admin.access.password"));
@@ -236,23 +236,22 @@ class AdminRecoveryIT extends AdminTestSupport {
         assertThat(r2.field("status")).isEqualTo("already_issued");
         assertThat(r2.field("ticket")).isEqualTo(t1);
 
-        // recusas nao gastam numero: pessoa pendente, sem confirmacao recente, chamado reservado
+        // recusas nao gastam numero: pessoa pendente, sem confirmacao recente, chamado enviado pelo cliente
         UUID p = UUID.randomUUID();
         exec("INSERT INTO identities (identity_id, email, display_name, status) VALUES (?, ?, 'Cadastro Pendente', 1)", p, emailCliente());
         assertThat(iniciar(a, p, UUID.randomUUID().toString(), null, just).status()).isEqualTo(409);
         exec("UPDATE admin_sessions SET step_up_at = now() - interval '6 minutes' WHERE admin_id = ? AND ended_at IS NULL", adm.id());
-        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "  ", just)).isEqualTo(new Res(403, STEP_UP));
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), null, just)).isEqualTo(new Res(403, STEP_UP));
         exec("UPDATE admin_sessions SET step_up_at = now() WHERE admin_id = ? AND ended_at IS NULL", adm.id());
 
-        // chamado informado: vale o texto e nao gasta numero
-        Res rm = iniciar(a, cliente, UUID.randomUUID().toString(), "EXT-4471", just);
-        assertThat(rm.field("ticket")).isEqualTo("EXT-4471");
+        // chamado enviado pelo cliente: recusado (o chamado e sempre gerado), sem emitir nem gastar numero
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "EXT-4471", just).status()).isEqualTo(400);
 
-        // o proximo gerado e o seguinte da sequencia (em branco = so espacos tambem gera)
-        Res r3 = iniciar(a, cliente, UUID.randomUUID().toString(), "  ", just);
+        // o proximo gerado e o seguinte da sequencia
+        Res r3 = iniciar(a, cliente, UUID.randomUUID().toString(), null, just);
         assertThat(r3.status()).as(r3.body()).isEqualTo(200);
         assertThat(r3.field("ticket")).isEqualTo("SUP-" + (n1 + 1));
-        assertThat(out.getAll()).doesNotContain(t1).doesNotContain("SUP-" + (n1 + 1)).doesNotContain("EXT-4471");
+        assertThat(out.getAll()).doesNotContain(t1).doesNotContain("SUP-" + (n1 + 1));
     }
 
     @Test
@@ -321,16 +320,16 @@ class AdminRecoveryIT extends AdminTestSupport {
         assertThat(tokens(cliente)).isZero();
         exec("UPDATE admin_sessions SET step_up_at = now() WHERE admin_id = ? AND ended_at IS NULL", adm.id());
 
-        // justificativa e operacao obrigatorias; chamado informado validado; SUP-<numero> e reservado a sequencia
+        // justificativa e operacao obrigatorias; chamado vindo do cliente (qualquer valor) e recusado
         assertThat(iniciar(a, cliente, null).status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, "nao-e-uuid").status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), null, null).status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "SUP-12", "Justificativa suficiente").status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "sup-7", "Justificativa suficiente").status()).isEqualTo(400);
-        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "C", "Justificativa suficiente").status()).isEqualTo(400);
-        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "CH-1", "curta").status()).isEqualTo(400);
-        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "x".repeat(65), "Justificativa suficiente").status()).isEqualTo(400);
-        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "CH-1", "j".repeat(501)).status()).isEqualTo(400);
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "CH-1", "Justificativa suficiente").status()).isEqualTo(400);
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "", "Justificativa suficiente").status()).isEqualTo(400);
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), null, "curta").status()).isEqualTo(400);
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), null, "j".repeat(501)).status()).isEqualTo(400);
         assertThat(tokens(cliente)).isZero();
         assertThat(registros(adm.id())).isZero();
         // sem sessao administrativa

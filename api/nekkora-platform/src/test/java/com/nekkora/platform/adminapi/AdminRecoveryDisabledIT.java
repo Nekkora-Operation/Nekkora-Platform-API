@@ -36,7 +36,7 @@ class AdminRecoveryDisabledIT extends AdminTestSupport {
         Res r = a.send(HttpRequest.newBuilder(URI.create("http://localhost:" + a.basePort
                 + AdminController.USER_PASSWORD_RECOVERY.replace("{id}", cliente.toString())))
                 .header("Content-Type", "application/json").header(AdminController.OPERATION_HEADER, UUID.randomUUID().toString())
-                .POST(HttpRequest.BodyPublishers.ofString("{\"ticket\":\"CH-1\",\"reason\":\"Justificativa suficiente\"}")));
+                .POST(HttpRequest.BodyPublishers.ofString("{\"reason\":\"Justificativa suficiente\"}")));
         assertThat(r).isEqualTo(new Res(409, "{\"error\":\"conflict\",\"reason\":\"admin_recovery_disabled\"}"));
         assertThat(value("SELECT count(*) FROM identity_email_tokens WHERE identity_id = ?", cliente)).isEqualTo("0");
         assertThat(testMail.sent.stream().filter(m -> m.kind() == com.nekkora.platform.mail.MailSender.Kind.PASSWORD_RECOVERY_SUPPORT)).isEmpty();
