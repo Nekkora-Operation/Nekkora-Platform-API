@@ -189,6 +189,7 @@ class AdminRecoveryIT extends AdminTestSupport {
         assertThat(r2.status()).isEqualTo(200);
         assertThat(r2.field("status")).isEqualTo("already_issued");
         assertThat(r2.field("event")).isEqualTo(evento);
+        assertThat(r2.field("ticket")).isEqualTo("CH-2026-0042");
         assertThat(linksDoSuporte(email)).as("sem envio duplicado").isEqualTo(1);
         assertThat(tokens(cliente)).isEqualTo(1);
         assertThat(registros(adm.id())).isEqualTo(1);
@@ -212,6 +213,46 @@ class AdminRecoveryIT extends AdminTestSupport {
                 cliente)).isEqualTo("1");
         String primeiro = mails(email).get(0).token();
         assertThat(confirmar(primeiro, NOVA).status()).as("link anterior revogado").isEqualTo(400);
+    }
+
+    @Test
+    void chamadoEmBrancoGeraSupSequencialSoQuandoOLinkEEmitido(CapturedOutput out) {
+        String email = emailCliente();
+        UUID cliente = clienteAtivo(email);
+        Active adm = newActiveAdmin(List.of("admin.access.password"));
+        App a = login(adm);
+        String just = "Cliente pediu ajuda pelo canal de suporte com o e-mail cadastrado";
+
+        String op1 = UUID.randomUUID().toString();
+        Res r1 = iniciar(a, cliente, op1, null, just);
+        assertThat(r1.status()).as(r1.body()).isEqualTo(200);
+        String t1 = r1.field("ticket");
+        assertThat(t1).matches("SUP-[0-9]+");
+        long n1 = Long.parseLong(t1.substring(4));
+        assertThat(value("SELECT ticket FROM admin_events WHERE event_type = 'recuperacao_senha_iniciada' AND detail ->> 'operacao' = ?", op1)).isEqualTo(t1);
+
+        // repeticao da mesma operacao: o mesmo chamado, nenhum numero novo
+        Res r2 = iniciar(a, cliente, op1, null, just);
+        assertThat(r2.field("status")).isEqualTo("already_issued");
+        assertThat(r2.field("ticket")).isEqualTo(t1);
+
+        // recusas nao gastam numero: pessoa pendente, sem confirmacao recente, chamado reservado
+        UUID p = UUID.randomUUID();
+        exec("INSERT INTO identities (identity_id, email, display_name, status) VALUES (?, ?, 'Cadastro Pendente', 1)", p, emailCliente());
+        assertThat(iniciar(a, p, UUID.randomUUID().toString(), null, just).status()).isEqualTo(409);
+        exec("UPDATE admin_sessions SET step_up_at = now() - interval '6 minutes' WHERE admin_id = ? AND ended_at IS NULL", adm.id());
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "  ", just)).isEqualTo(new Res(403, STEP_UP));
+        exec("UPDATE admin_sessions SET step_up_at = now() WHERE admin_id = ? AND ended_at IS NULL", adm.id());
+
+        // chamado informado: vale o texto e nao gasta numero
+        Res rm = iniciar(a, cliente, UUID.randomUUID().toString(), "EXT-4471", just);
+        assertThat(rm.field("ticket")).isEqualTo("EXT-4471");
+
+        // o proximo gerado e o seguinte da sequencia (em branco = so espacos tambem gera)
+        Res r3 = iniciar(a, cliente, UUID.randomUUID().toString(), "  ", just);
+        assertThat(r3.status()).as(r3.body()).isEqualTo(200);
+        assertThat(r3.field("ticket")).isEqualTo("SUP-" + (n1 + 1));
+        assertThat(out.getAll()).doesNotContain(t1).doesNotContain("SUP-" + (n1 + 1)).doesNotContain("EXT-4471");
     }
 
     @Test
@@ -280,10 +321,12 @@ class AdminRecoveryIT extends AdminTestSupport {
         assertThat(tokens(cliente)).isZero();
         exec("UPDATE admin_sessions SET step_up_at = now() WHERE admin_id = ? AND ended_at IS NULL", adm.id());
 
-        // chamado, justificativa e operacao obrigatorios e validados
+        // justificativa e operacao obrigatorias; chamado informado validado; SUP-<numero> e reservado a sequencia
         assertThat(iniciar(a, cliente, null).status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, "nao-e-uuid").status()).isEqualTo(400);
-        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), null, "Justificativa suficiente").status()).isEqualTo(400);
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), null, null).status()).isEqualTo(400);
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "SUP-12", "Justificativa suficiente").status()).isEqualTo(400);
+        assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "sup-7", "Justificativa suficiente").status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "C", "Justificativa suficiente").status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "CH-1", "curta").status()).isEqualTo(400);
         assertThat(iniciar(a, cliente, UUID.randomUUID().toString(), "x".repeat(65), "Justificativa suficiente").status()).isEqualTo(400);

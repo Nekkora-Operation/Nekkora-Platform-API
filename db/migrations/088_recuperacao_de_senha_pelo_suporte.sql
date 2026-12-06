@@ -14,8 +14,11 @@
 --
 -- COMO FUNCIONA (o administrador nunca ve nem define a senha; nunca ve o token nem o link):
 --   * admin_password_recovery_start (dono nekkora_admin_owner; EXECUTE so da Platform): sessao COMPLETA desta instancia e ambiente,
---     permissao admin.access.password, CONFIRMACAO RECENTE (5 min, a mesma da troca de senha do administrador), chamado (2 a 64) e
---     justificativa (10 a 500). Chama a funcao de identidade abaixo e grava admin_events 'recuperacao_senha_iniciada' com
+--     permissao admin.access.password, CONFIRMACAO RECENTE (5 min, a mesma da troca de senha do administrador), chamado e
+--     justificativa (10 a 500). CHAMADO (decisao da titular em 06/12): opcional; em branco, o banco gera SUP-<n> pela sequencia
+--     admin_support_ticket_seq, unica para as acoes do suporte, SO depois de todas as conferencias e recusas (cancelado ou recusado
+--     nao gasta numero; a repeticao da mesma operacao devolve o chamado ja gravado). Informado, vale o texto (2 a 64), exceto o
+--     formato SUP-<numero>, reservado a sequencia. Chama a funcao de identidade abaixo e grava admin_events 'recuperacao_senha_iniciada' com
 --     administrador, sessao, ambiente, instancia, chamado, justificativa, usuario e operacao.
 --   * identity_password_recovery_by_support (dono nekkora_identity_owner; EXECUTE SO do dono administrativo): sob o lock da
 --     identidade, exige ACTIVE com e-mail verificado; revoga os tokens de recuperacao vivos (publicos ou do suporte); grava o novo
@@ -33,6 +36,7 @@
 --                 public.identity_password_recovery_by_support(uuid, text, integer, uuid);
 --   REVOKE INSERT (purpose, identity_id, target_email, token_hash, expires_at) ON public.identity_email_tokens FROM nekkora_identity_owner;
 --   DROP INDEX public.ux_admin_events_recuperacao_senha;
+--   DROP SEQUENCE public.admin_support_ticket_seq;
 --   (as restricoes de event_type voltam as listas da 087 e da 037 so se nao houver evento 'recuperacao_senha_iniciada' nem 24)
 --   COMMIT;
 
@@ -81,6 +85,11 @@ ALTER TABLE public.admin_events ADD CONSTRAINT admin_events_recuperacao_senha_ch
 -- um pedido = uma operacao do administrador: repetir a mesma requisicao nao emite outro token nem outro e-mail
 CREATE UNIQUE INDEX ux_admin_events_recuperacao_senha ON public.admin_events (admin_id, ((detail ->> 'operacao')))
     WHERE event_type = 'recuperacao_senha_iniciada';
+
+-- chamados do suporte gerados pela API (SUP-<n>); so o dono administrativo usa, dentro das funcoes
+CREATE SEQUENCE public.admin_support_ticket_seq AS BIGINT START 1 NO CYCLE;
+ALTER SEQUENCE public.admin_support_ticket_seq OWNER TO nekkora_admin_owner;
+REVOKE ALL ON SEQUENCE public.admin_support_ticket_seq FROM PUBLIC;
 
 -- === 3. Dono de identidade: gravar o token (so as colunas do INSERT; a leitura e a atualizacao sao as da 017/020) ===
 GRANT INSERT (purpose, identity_id, target_email, token_hash, expires_at) ON public.identity_email_tokens TO nekkora_identity_owner;
@@ -137,7 +146,7 @@ $$;
 
 -- Pedido do administrador (dono administrativo). {"sessao": false} = sessao invalida (sem erro, para nao desfazer o registro de
 -- expiracao); {"confirmacao": false} = falta confirmacao recente; {"recusa": motivo} = identidade sem condicao (nada emitido);
--- {"novo": true|false, "evento", "email" (so quando novo, para a API montar o e-mail), "expiresAt"}. 42501 sem permissao;
+-- {"novo": true|false, "evento", "chamado", "email" (so quando novo, para a API montar o e-mail), "expiresAt"}. 42501 sem permissao;
 -- 22023 parametro invalido ou operacao ja usada para outra pessoa.
 CREATE FUNCTION public.admin_password_recovery_start(p_token_hash TEXT, p_environment TEXT, p_identity UUID, p_operation UUID,
                                                      p_ticket TEXT, p_reason TEXT, p_recovery_hash TEXT, p_validity_seconds INTEGER,
@@ -152,7 +161,8 @@ DECLARE
     v JSONB;
     v_event BIGINT;
 BEGIN
-    IF p_identity IS NULL OR p_operation IS NULL OR length(v_ticket) NOT BETWEEN 2 AND 64 OR length(v_reason) NOT BETWEEN 10 AND 500
+    IF p_identity IS NULL OR p_operation IS NULL OR (v_ticket <> '' AND length(v_ticket) NOT BETWEEN 2 AND 64)
+       OR v_ticket ~* '^SUP-[0-9]+$' OR length(v_reason) NOT BETWEEN 10 AND 500
        OR v_ticket ~ '[[:cntrl:]]' OR v_reason ~ '[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]' THEN
         RAISE EXCEPTION 'admin: parametros da recuperacao invalidos' USING ERRCODE = '22023';
     END IF;
@@ -170,7 +180,8 @@ BEGIN
         IF v_prev.detail ->> 'usuario' <> p_identity::text THEN
             RAISE EXCEPTION 'admin: operacao ja usada para outro usuario' USING ERRCODE = '22023';
         END IF;
-        RETURN jsonb_build_object('sessao', true, 'novo', false, 'evento', v_prev.event_id, 'registradoEm', v_prev.occurred_at);
+        RETURN jsonb_build_object('sessao', true, 'novo', false, 'evento', v_prev.event_id, 'registradoEm', v_prev.occurred_at,
+                                  'chamado', v_prev.ticket);
     END IF;
     IF s.step_up_at IS NULL OR clock_timestamp() >= s.step_up_at + interval '5 minutes' THEN
         RETURN jsonb_build_object('sessao', true, 'confirmacao', false);
@@ -179,10 +190,14 @@ BEGIN
     IF NOT (v ->> 'ok')::boolean THEN
         RETURN jsonb_build_object('sessao', true, 'recusa', v ->> 'motivo');
     END IF;
+    -- so aqui, com tudo conferido e o link emitido: chamado gerado (a recusa acima nao gasta numero)
+    IF v_ticket = '' THEN
+        v_ticket := 'SUP-' || nextval('public.admin_support_ticket_seq');
+    END IF;
     v_event := public.admin_event('recuperacao_senha_iniciada', 'api', s.admin_id, s.session_id, p_environment,
                                   jsonb_build_object('usuario', p_identity::text, 'operacao', p_operation::text),
                                   NULL, NULL, v_ticket, v_reason);
-    RETURN jsonb_build_object('sessao', true, 'novo', true, 'evento', v_event, 'registradoEm', clock_timestamp(),
+    RETURN jsonb_build_object('sessao', true, 'novo', true, 'evento', v_event, 'registradoEm', clock_timestamp(), 'chamado', v_ticket,
                               'email', v ->> 'email', 'expiresAt', v -> 'expiresAt');
 END;
 $$;
@@ -195,7 +210,8 @@ ALTER FUNCTION public.admin_password_recovery_start(text, text, uuid, uuid, text
 REVOKE ALL ON FUNCTION public.admin_password_recovery_start(text, text, uuid, uuid, text, text, text, integer, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_password_recovery_start(text, text, uuid, uuid, text, text, text, integer, uuid) TO nekkora_platform;
 COMMENT ON FUNCTION public.admin_password_recovery_start(text, text, uuid, uuid, text, text, text, integer, uuid) IS
-    'ADMIN-003: recuperacao de senha de cliente iniciada pelo suporte; permissao admin.access.password, confirmacao recente, chamado, '
+    'ADMIN-003: recuperacao de senha de cliente iniciada pelo suporte; permissao admin.access.password, confirmacao recente, chamado '
+    '(em branco: SUP-<n> gerado), '
     'justificativa; idempotente por operacao; sessoes do cliente so encerradas na confirmacao (D9)';
 
 -- === 6. Invariantes ===
@@ -211,6 +227,10 @@ BEGIN
     END IF;
     IF NOT has_function_privilege('nekkora_platform', a, 'EXECUTE') OR has_function_privilege('public', a, 'EXECUTE') THEN
         RAISE EXCEPTION '088: privilegio de execucao indevido em admin_password_recovery_start';
+    END IF;
+    IF has_sequence_privilege('nekkora_platform', 'public.admin_support_ticket_seq', 'USAGE,SELECT,UPDATE')
+       OR has_sequence_privilege('public', 'public.admin_support_ticket_seq', 'USAGE,SELECT,UPDATE') THEN
+        RAISE EXCEPTION '088: a sequencia de chamados e so do dono administrativo';
     END IF;
     IF (SELECT count(*) FROM pg_proc WHERE oid IN (f, a) AND prosecdef AND proconfig @> ARRAY['search_path=pg_catalog, pg_temp']) <> 2 THEN
         RAISE EXCEPTION '088: funcoes fora do padrao';
