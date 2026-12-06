@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -45,8 +46,14 @@ public class AdminController {
     public static final String ME = PREFIX + "/me";
     public static final String SESSION = PREFIX + "/session";
     public static final String PASSWORD = PREFIX + "/me/password";
+    /** NEKKORA-ADMIN-002: indicadores (admin.metrics.read), busca e ficha (admin.users.read) dos usuarios da Platform. */
+    public static final String METRICS_USERS = PREFIX + "/metrics/platform-users";
+    public static final String USERS_SEARCH = PREFIX + "/platform-users/search";
+    public static final String USER = PREFIX + "/platform-users/{id}";
 
     public static final String HUMAN_HEADER = "Nekkora-Admin-Interacao";
+    /** Identificador de UMA abertura de ficha feita pela pessoa (auditoria sem duplicar na repeticao da mesma requisicao). */
+    public static final String OPERATION_HEADER = "Nekkora-Admin-Operacao";
 
     public record ActivationRequest(String email, String activationCode) {
     }
@@ -66,10 +73,16 @@ public class AdminController {
     public record ChangePasswordRequest(String currentPassword, String newPassword) {
     }
 
-    private final AdminAuthService service;
+    /** Busca por POST: o termo vai no corpo, nunca na URL (que costuma ir para logs de proxy e balanceador). */
+    public record SearchRequest(String query, Integer page, Integer pageSize) {
+    }
 
-    public AdminController(AdminAuthService service) {
+    private final AdminAuthService service;
+    private final AdminUsersService users;
+
+    public AdminController(AdminAuthService service, AdminUsersService users) {
         this.service = service;
+        this.users = users;
     }
 
     private void open() {
@@ -190,6 +203,28 @@ public class AdminController {
         service.changePassword(bearer(req), b == null || b.currentPassword() == null ? null : b.currentPassword().toCharArray(),
                 b == null || b.newPassword() == null ? null : b.newPassword().toCharArray(), ip(req));
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    // ------------------------------------------------------------------ usuarios da Platform (ADMIN-002)
+
+    /** Totais calculados no banco. Consulta AUTOMATICA (sem o cabecalho humano) nao renova a atividade. */
+    @GetMapping(METRICS_USERS)
+    public ResponseEntity<Map<String, Object>> metricsUsers(HttpServletRequest req) {
+        open();
+        return noStore(users.metrics(bearer(req), human(req), METRICS_USERS));
+    }
+
+    @PostMapping(USERS_SEARCH)
+    public ResponseEntity<Map<String, Object>> searchUsers(@RequestBody(required = false) SearchRequest b, HttpServletRequest req) {
+        open();
+        return noStore(users.search(bearer(req), human(req), USERS_SEARCH, b == null ? null : b.query(), b == null ? null : b.page(),
+                b == null ? null : b.pageSize()));
+    }
+
+    @GetMapping(USER)
+    public ResponseEntity<Map<String, Object>> user(@PathVariable("id") String id, HttpServletRequest req) {
+        open();
+        return noStore(users.detail(bearer(req), human(req), USER, id, req.getHeader(OPERATION_HEADER)));
     }
 
     // ------------------------------------------------------------------

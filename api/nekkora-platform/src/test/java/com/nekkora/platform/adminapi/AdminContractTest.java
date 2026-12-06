@@ -51,7 +51,7 @@ class AdminContractTest {
                 published.add(verb + " " + e.getKey());
             }
         }
-        assertThat(mapped).hasSize(13).isEqualTo(published);
+        assertThat(mapped).hasSize(16).isEqualTo(published);
         // nenhuma rota cadastra administrador, convite ou permissao (so o procedimento operacional): segmentos DEPOIS do prefixo
         Set<String> proibidos = Set.of("admin", "admins", "administrators", "users", "provision", "provisioning", "signup", "register",
                 "invitation", "invitations", "invite", "permissions", "grants", "roles");

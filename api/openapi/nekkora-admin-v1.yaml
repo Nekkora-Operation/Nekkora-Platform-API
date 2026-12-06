@@ -1,12 +1,14 @@
 openapi: 3.1.0
 info:
   title: Nekkora Admin API v1 (aplicativo administrativo interno)
-  version: 1.0.0-e1
+  version: 1.1.0-adm002
   description: >
     API do aplicativo desktop Nekkora Admin (NEKKORA-ADMIN-001), servida pelo MESMO processo da Platform (nekkora-platform),
     sob /api/admin/v1, com cadeia de seguranca, identidade, sessoes, chaves de MFA e historico PROPRIOS (migration 086).
     Etapa E1: ativacao, login com MFA obrigatorio, codigos de recuperacao, confirmacao recente, sessao e troca de senha.
-    Metricas, usuarios, licencas, recuperacoes de clientes e auditoria vem nas etapas seguintes.
+    NEKKORA-ADMIN-002 (migration 087): visao geral com os totais de usuarios (admin.metrics.read) e busca paginada e ficha dos
+    usuarios da Platform (admin.users.read), so leitura, cada abertura de ficha auditada. Licencas, recuperacoes de clientes e a
+    tela de auditoria vem nas etapas seguintes.
 
     DESLIGADA por padrao (NEKKORA_ADMIN): desligada, todo /api/admin/** responde 404 {"error":"not_found"} antes da seguranca.
     Nesta missao a producao nao recebe a chave.
@@ -31,6 +33,7 @@ tags:
   - name: Ativacao
   - name: Autenticacao
   - name: Sessao
+  - name: Usuarios
 
 paths:
   /api/admin/v1/instance:
@@ -322,6 +325,117 @@ paths:
         '401': { $ref: '#/components/responses/SessionEnded' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /api/admin/v1/metrics/platform-users:
+    get:
+      tags: [Usuarios]
+      operationId: adminPlatformUsersMetrics
+      summary: Totais de usuarios da Platform, calculados no banco (admin.metrics.read)
+      description: >
+        registered = identidades globais (uma por pessoa, em qualquer estado; vinculos com varias organizacoes nao duplicam).
+        active = cadastro confirmado (identidade ACTIVE): nao significa acesso recente, sessao, uso do aplicativo nem licenca.
+        pending = cadastro iniciado, e-mail ainda nao confirmado. suspended e closed existem no esquema, mas nenhum fluxo os produz
+        hoje. As categorias por estado nao se sobrepoem: active + pending + suspended + closed = registered. Administradores
+        internos nao entram. accountsWithoutIdentity = contas por organizacao sem identidade global (contas, nao pessoas; nao
+        somam ao total). Sem o cabecalho humano (atualizacao automatica), a consulta nao renova a atividade.
+      parameters:
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: Totais
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registered, active, pending, suspended, closed, accountsWithoutIdentity, computedAt]
+                properties:
+                  registered: { type: integer, minimum: 0 }
+                  active: { type: integer, minimum: 0 }
+                  pending: { type: integer, minimum: 0 }
+                  suspended: { type: integer, minimum: 0 }
+                  closed: { type: integer, minimum: 0 }
+                  accountsWithoutIdentity: { type: integer, minimum: 0 }
+                  computedAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/admin/v1/platform-users/search:
+    post:
+      tags: [Usuarios]
+      operationId: adminPlatformUsersSearch
+      summary: Busca paginada de usuarios da Platform por nome, e-mail ou identificador (admin.users.read)
+      description: >
+        POST para o termo ficar fora da URL. Termo vazio = todos; um UUID = o identificador exato; senao, trecho do nome ou do
+        e-mail, sem diferenciar maiusculas (% e _ sao literais). Ordem estavel: cadastro mais recente primeiro, desempate pelo
+        identificador. O termo nao e registrado em log nem na auditoria.
+      parameters:
+        - $ref: '#/components/parameters/Human'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query: { type: string, maxLength: 100 }
+                page: { type: integer, minimum: 1, default: 1 }
+                pageSize: { type: integer, minimum: 1, maximum: 50, default: 25 }
+              description: 'page * pageSize <= 10000'
+      responses:
+        '200':
+          description: Pagina
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, pageSize, total]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items: { $ref: '#/components/schemas/PlatformUserRow' }
+                  page: { type: integer }
+                  pageSize: { type: integer }
+                  total: { type: integer, description: 'resultados do termo' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/admin/v1/platform-users/{id}:
+    get:
+      tags: [Usuarios]
+      operationId: adminPlatformUser
+      summary: Ficha de suporte de um usuario da Platform, com os vinculos (admin.users.read). Cada abertura e auditada
+      description: >
+        Devolve so identificador, nome, e-mail, data de cadastro, estado da conta, confirmacao do e-mail e os vinculos (organizacao,
+        tipo de conta, estado da conta na organizacao, estado do vinculo e papeis vigentes). Nunca senha ou hash, segredo ou codigos
+        de MFA, tokens, sessoes, documentos, automacoes, arquivos ou registros de execucao. Cada abertura encontrada grava um
+        evento usuario_consultado (administrador, usuario, ambiente, data, operacao); a mesma operacao repetida nao duplica.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Nekkora-Admin-Operacao
+          in: header
+          required: true
+          description: 'UUID novo a cada abertura feita pela pessoa; a repeticao da mesma requisicao usa o mesmo valor'
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: Ficha
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformUser' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Usuario inexistente (sem evento de auditoria)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
 components:
   securitySchemes:
     adminBearer:
@@ -361,6 +475,46 @@ components:
         expiresAt: { type: string, format: date-time }
         idleExpiresAt: { type: string, format: date-time }
         stepUpUntil: { type: [string, 'null'], format: date-time }
+    AccountStatus: { type: string, enum: [pending, active, suspended, closed, unknown] }
+    PlatformUserRow:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, email, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        displayName: { type: string }
+        email: { type: string }
+        status: { $ref: '#/components/schemas/AccountStatus' }
+        createdAt: { type: string, format: date-time }
+    PlatformUser:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, email, status, emailVerified, emailVerifiedAt, createdAt, links, operation]
+      properties:
+        id: { type: string, format: uuid }
+        displayName: { type: string }
+        email: { type: string }
+        status: { $ref: '#/components/schemas/AccountStatus' }
+        emailVerified: { type: boolean }
+        emailVerifiedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        operation: { type: string, format: uuid }
+        links:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [organizationId, organizationName, organizationStatus, accountType, accountStatus, membershipStatus, roles]
+            properties:
+              organizationId: { type: string, format: uuid }
+              organizationName: { type: string }
+              organizationStatus: { type: string, enum: [active, suspended, closed, unknown] }
+              accountType: { type: string, enum: [internal, client] }
+              accountStatus: { $ref: '#/components/schemas/AccountStatus' }
+              membershipStatus: { type: [string, 'null'], enum: [pending, active, suspended, revoked, unknown, null] }
+              roles:
+                type: array
+                items: { type: string, enum: [ORG_ADMIN, WORKSPACE_ADMIN, OPERATOR, VIEWER] }
     Error:
       type: object
       required: [error]
@@ -391,7 +545,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Invalid:
-      description: 'invalid_request, sem motivo publicado: senha nova fora da politica ou senha atual que nao confere (o motivo fica so no log)'
+      description: 'invalid_request, sem motivo publicado: senha nova fora da politica, senha atual que nao confere, parametros de busca ou identificador invalidos (o motivo fica so no log)'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
