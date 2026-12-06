@@ -21,7 +21,7 @@ import com.nekkora.core.token.Tokens;
 import com.nekkora.platform.mail.MailSender;
 
 /**
- * NEKKORA-ADMIN-003: recuperacao de senha de cliente INICIADA PELO SUPORTE (088), pela API real e o banco real, com a chave do
+ * NEKKORA-ADMIN-003: recuperacao de senha de cliente INICIADA PELO SUPORTE (084), pela API real e o banco real, com a chave do
  * suporte LIGADA e o "esqueci a senha" publico DESLIGADO (D9): o link emitido pelo suporte funciona e o pedido publico continua
  * fechado. Confere permissao, confirmacao recente, chamado, justificativa, auditoria, idempotencia por operacao (falha de rede nao
  * reenvia), link vencido, reutilizacao, pessoa sem e-mail verificado e as sessoes do cliente mantidas ate a confirmacao.

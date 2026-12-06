@@ -19,7 +19,7 @@ import com.nekkora.platform.mail.MailSender;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Recuperacao de senha de cliente INICIADA PELO SUPORTE (NEKKORA-ADMIN-003, migration 088; decisao D9 de 06/12).
+ * Recuperacao de senha de cliente INICIADA PELO SUPORTE (NEKKORA-ADMIN-003, migration 084; decisao D9 de 06/12).
  *
  * <p>O administrador escolhe a pessoa na ficha e informa a justificativa (o chamado SUP-&lt;n&gt; e sempre gerado pelo banco); precisa de {@code admin.access.password} e de
  * confirmacao recente (5 min). A API gera o token de uso unico (30 min), o banco grava so o HASH sob o lock da identidade (revogando

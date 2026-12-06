@@ -29,7 +29,7 @@ import com.nekkora.platform.limits.Limits;
 /**
  * Autenticacao do Nekkora Admin (NEKKORA-ADMIN-001, E1). Reaproveita as pecas ja validadas da Platform (Argon2id do
  * {@link PasswordHasher}, TOTP da {@link Totp}, codigos de {@link RecoveryCodes}, politica de senha e limitador), mas com
- * identidade, chaves, sessoes e historico PROPRIOS (086). Nada aqui le ou escreve dados dos clientes.
+ * identidade, chaves, sessoes e historico PROPRIOS (082). Nada aqui le ou escreve dados dos clientes.
  *
  * <p>Fluxos:
  * <ol>

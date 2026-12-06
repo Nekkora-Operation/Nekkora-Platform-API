@@ -4,9 +4,9 @@
 -- separada e explicita); (2) chave PROPRIA para o fluxo iniciado pelo suporte, desligada por padrao, que funciona com o "esqueci a
 -- senha" publico desligado sem habilitar pedidos publicos.
 --
--- CANDIDATA ate a aprovacao do PR. Depende da 086 (ADMIN-001, PR #128) e da 087 (ADMIN-002, PR #129), ainda nao mescladas. NUMERO
--- PROVISORIO 088, conferido em 06/12 contra todas as branches remotas (a maior era a 087; 082 a 085 seguem reservadas pela
--- CATALOGO-SALDO-001). Se a numeracao mudar no merge, renumerar sem mudar o conteudo (D10).
+-- CANDIDATA ate a aprovacao do PR. Depende da 082 (ADMIN-001, PR #128) e da 083 (ADMIN-002, PR #129), ainda nao mescladas. NUMERO
+-- 084 (era o provisorio 088): renumerada em 06/12 pela PUBLICACAO-003, conforme a decisao D10 (numeracao contigua; ver o cabecalho
+-- da 082). So o numero e as citacoes mudaram; a logica e a mesma.
 --
 -- *** ELEVACAO: cria uma funcao SECURITY DEFINER do dono de IDENTIDADE (nekkora_identity_owner, sem membros) e da a ele INSERT por
 -- *** coluna em identity_email_tokens. Exige a janela de SUPERUSER do migrador (db/bootstrap/aplicar_como_migrador.sh), como a 020.
@@ -36,7 +36,7 @@
 --   REVOKE INSERT (purpose, identity_id, target_email, token_hash, expires_at) ON public.identity_email_tokens FROM nekkora_identity_owner;
 --   DROP INDEX public.ux_admin_events_recuperacao_senha;
 --   DROP SEQUENCE public.admin_support_ticket_seq;
---   (as restricoes de event_type voltam as listas da 087 e da 037 so se nao houver evento 'recuperacao_senha_iniciada' nem 24)
+--   (as restricoes de event_type voltam as listas da 083 e da 037 so se nao houver evento 'recuperacao_senha_iniciada' nem 24)
 --   COMMIT;
 
 BEGIN;
@@ -46,14 +46,14 @@ DO $$
 BEGIN
     IF to_regprocedure('public.admin_users_search(text, text, text, integer, integer, smallint, uuid, smallint)') IS NULL
        OR to_regprocedure('public.identity_password_reset(text, text)') IS NULL THEN
-        RAISE EXCEPTION '088 exige a 087 e a 020 aplicadas';
+        RAISE EXCEPTION '084 exige a 083 e a 020 aplicadas';
     END IF;
     IF to_regprocedure('public.admin_password_recovery_start(text, text, uuid, uuid, text, text, text, integer, uuid)') IS NOT NULL THEN
-        RAISE EXCEPTION '088: admin_password_recovery_start ja existe';
+        RAISE EXCEPTION '084: admin_password_recovery_start ja existe';
     END IF;
     IF (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'identity_events_event_type_check')
        <> 'CHECK (((event_type >= 1) AND (event_type <= 23)))' THEN
-        RAISE EXCEPTION '088: identity_events_event_type_check diferente do esperado (1 a 23)';
+        RAISE EXCEPTION '084: identity_events_event_type_check diferente do esperado (1 a 23)';
     END IF;
 END;
 $$;
@@ -219,17 +219,17 @@ DECLARE
 BEGIN
     IF has_function_privilege('nekkora_platform', f, 'EXECUTE') OR has_function_privilege('public', f, 'EXECUTE')
        OR NOT has_function_privilege('nekkora_admin_owner', f, 'EXECUTE') THEN
-        RAISE EXCEPTION '088: a emissao pelo suporte so pode ser executada pelo dono administrativo';
+        RAISE EXCEPTION '084: a emissao pelo suporte so pode ser executada pelo dono administrativo';
     END IF;
     IF NOT has_function_privilege('nekkora_platform', a, 'EXECUTE') OR has_function_privilege('public', a, 'EXECUTE') THEN
-        RAISE EXCEPTION '088: privilegio de execucao indevido em admin_password_recovery_start';
+        RAISE EXCEPTION '084: privilegio de execucao indevido em admin_password_recovery_start';
     END IF;
     IF has_sequence_privilege('nekkora_platform', 'public.admin_support_ticket_seq', 'USAGE,SELECT,UPDATE')
        OR has_sequence_privilege('public', 'public.admin_support_ticket_seq', 'USAGE,SELECT,UPDATE') THEN
-        RAISE EXCEPTION '088: a sequencia de chamados e so do dono administrativo';
+        RAISE EXCEPTION '084: a sequencia de chamados e so do dono administrativo';
     END IF;
     IF (SELECT count(*) FROM pg_proc WHERE oid IN (f, a) AND prosecdef AND proconfig @> ARRAY['search_path=pg_catalog, pg_temp']) <> 2 THEN
-        RAISE EXCEPTION '088: funcoes fora do padrao';
+        RAISE EXCEPTION '084: funcoes fora do padrao';
     END IF;
     -- o dono administrativo continua sem ler nem escrever credenciais, segredos, codigos, tokens e sessoes dos clientes
     FOREACH t IN ARRAY ARRAY['identity_credentials', 'identity_mfa_factors', 'identity_mfa_recovery_codes', 'identity_sessions',
@@ -238,12 +238,12 @@ BEGIN
         IF to_regclass('public.' || t) IS NOT NULL AND (has_any_column_privilege('nekkora_admin_owner', 'public.' || t, 'SELECT')
            OR has_any_column_privilege('nekkora_admin_owner', 'public.' || t, 'INSERT')
            OR has_any_column_privilege('nekkora_admin_owner', 'public.' || t, 'UPDATE')) THEN
-            RAISE EXCEPTION '088: nekkora_admin_owner nao pode acessar %', t;
+            RAISE EXCEPTION '084: nekkora_admin_owner nao pode acessar %', t;
         END IF;
     END LOOP;
     -- o dono de identidade continua sem ler o hash nem trocar senha fora das funcoes da 017/020
     IF has_column_privilege('nekkora_identity_owner', 'public.identity_email_tokens', 'target_email', 'SELECT') THEN
-        RAISE EXCEPTION '088: leitura de coluna fora da lista em identity_email_tokens';
+        RAISE EXCEPTION '084: leitura de coluna fora da lista em identity_email_tokens';
     END IF;
 END;
 $$;

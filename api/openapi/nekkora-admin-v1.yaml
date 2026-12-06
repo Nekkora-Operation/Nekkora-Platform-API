@@ -4,9 +4,9 @@ info:
   version: 1.2.0-adm003
   description: >
     API do aplicativo desktop Nekkora Admin (NEKKORA-ADMIN-001), servida pelo MESMO processo da Platform (nekkora-platform),
-    sob /api/admin/v1, com cadeia de seguranca, identidade, sessoes, chaves de MFA e historico PROPRIOS (migration 086).
+    sob /api/admin/v1, com cadeia de seguranca, identidade, sessoes, chaves de MFA e historico PROPRIOS (migration 082).
     Etapa E1: ativacao, login com MFA obrigatorio, codigos de recuperacao, confirmacao recente, sessao e troca de senha.
-    NEKKORA-ADMIN-002 (migration 087): visao geral com os totais de usuarios (admin.metrics.read) e busca paginada e ficha dos
+    NEKKORA-ADMIN-002 (migration 083): visao geral com os totais de usuarios (admin.metrics.read) e busca paginada e ficha dos
     usuarios da Platform (admin.users.read), so leitura, cada abertura de ficha auditada. Licencas, recuperacoes de clientes e a
     tela de auditoria vem nas etapas seguintes.
 

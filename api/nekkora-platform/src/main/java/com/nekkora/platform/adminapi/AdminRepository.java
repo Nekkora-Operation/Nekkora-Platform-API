@@ -15,7 +15,7 @@ import com.nekkora.core.db.IdentityTransactions;
 import com.nekkora.core.db.IdentityTransactions.Mode;
 
 /**
- * Unico acesso da Platform aos dados administrativos (086): so as funcoes {@code admin_*} que a migration concede a
+ * Unico acesso da Platform aos dados administrativos (082): so as funcoes {@code admin_*} que a migration concede a
  * {@code nekkora_platform}; nenhuma tabela. Cada metodo e UMA transacao sem contexto de organizacao ou identidade (a guarda de
  * {@link IdentityTransactions#preAuthentication} recusa contexto vazado). As funcoes reconferem tipo, prazo, ambiente e instancia
  * da sessao e o estado do administrador: o servico nao decide nada disso sozinho.

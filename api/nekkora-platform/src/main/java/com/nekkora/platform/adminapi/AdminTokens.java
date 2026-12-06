@@ -8,7 +8,7 @@ import com.nekkora.core.token.Tokens;
 
 /**
  * Token da sessao administrativa: {@code nkadm_<ambiente>_<instancia>_<32 bytes base64url>}. Ambiente {@code dev} ou {@code prd};
- * instancia = os 12 primeiros hexadecimais do identificador da instancia (086). O banco guarda so o SHA-256 do token inteiro.
+ * instancia = os 12 primeiros hexadecimais do identificador da instancia (082). O banco guarda so o SHA-256 do token inteiro.
  * O prefixo e conferido ANTES de qualquer consulta, e a sessao reconfere ambiente e instancia no banco: um token de outro
  * ambiente ou de outro laboratorio e recusado nas duas pontas. Nao confundir com a credencial de maquina {@code nka1} do
  * canal do Agent.

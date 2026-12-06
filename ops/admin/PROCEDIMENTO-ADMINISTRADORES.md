@@ -1,6 +1,6 @@
 # Procedimento: administradores internos do Nekkora Admin
 
-NEKKORA-ADMIN-001, etapa E1. Migration 086 (identidade administrativa). Script: `ops/admin/admin-operador.sh`.
+NEKKORA-ADMIN-001, etapa E1. Migration 082 (identidade administrativa). Script: `ops/admin/admin-operador.sh`.
 
 **Estado:** válido só em laboratório. A produção não está habilitada nesta missão: o script recusa rodar sem o container de laboratório, e a API de produção não recebe `NEKKORA_ADMIN`.
 
@@ -88,5 +88,5 @@ O administrador volta à situação "provisionado" e refaz a ativação completa
 
 ## 6. Produção (futuro, fora desta missão)
 - **Mesmo procedimento:** pelo migrador, via SSM, quando a habilitação de produção for aprovada (plano em `admin-001/PLANO-PRODUCAO.md`).
-- **Pré-requisitos:** elevação da 086 em produção, `NEKKORA_ADMIN` e chaves próprias no Secrets Manager, e o script liberado para o container de produção.
+- **Pré-requisitos:** elevação da 082 em produção, `NEKKORA_ADMIN` e chaves próprias no Secrets Manager, e o script liberado para o container de produção.
 - **Possível migração para a `nekkora-ops`:** quando o IdP corporativo e a CA operacional existirem, o caminho pode passar a usar o certificado de 15 minutos.

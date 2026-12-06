@@ -17,7 +17,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Leitura dos usuarios da Platform para o Nekkora Admin (087): so as funcoes {@code admin_users_metrics}, {@code admin_users_search}
+ * Leitura dos usuarios da Platform para o Nekkora Admin (083): so as funcoes {@code admin_users_metrics}, {@code admin_users_search}
  * e {@code admin_user_detail}, que reconferem DENTRO DO BANCO a sessao completa (instancia, ambiente, prazos) e a permissao do
  * administrador. A Platform nao le nenhuma tabela de cliente aqui; a busca e a ficha chegam montadas pelo banco, so com os campos
  * de suporte.
@@ -90,7 +90,7 @@ public final class AdminUsersRepository {
     }
 
     /**
-     * Recuperacao de senha pelo suporte (088): {@code admin_password_recovery_start} e, NA MESMA transacao, {@code onIssued} com o
+     * Recuperacao de senha pelo suporte (084): {@code admin_password_recovery_start} e, NA MESMA transacao, {@code onIssued} com o
      * resultado quando um token novo foi emitido (a intencao de e-mail). Falha de {@code onIssued} desfaz tudo (token, evento e
      * registro). Vazio = sessao invalida.
      */

@@ -1,11 +1,11 @@
 -- Nekkora Platform - INDICADORES E CONSULTA DE USUARIOS no Nekkora Admin (NEKKORA-ADMIN-002, migration ADM-B).
 -- Missao ADMIN-002 (06/12/2026) e proposta admin-001/PROPOSTA.md, secoes 4 e 7.
 --
--- CANDIDATA ate a aprovacao do PR. Depende da 086 (NEKKORA-ADMIN-001, PR #128 ainda nao mesclado). NUMERO PROVISORIO 087,
--- conferido em 06/12 contra todas as branches remotas (a maior era a 086 da ADMIN-001; 082 a 085 seguem reservadas pela
--- CATALOGO-SALDO-001). Se a numeracao mudar no merge, esta migration e renumerada sem mudar o conteudo (decisao D10).
+-- CANDIDATA ate a aprovacao do PR. Depende da 082 (NEKKORA-ADMIN-001, PR #128 ainda nao mesclado). NUMERO 083 (era o provisorio
+-- 083): renumerada em 06/12 pela PUBLICACAO-003, conforme a decisao D10 (numeracao contigua; ver o cabecalho da 082). So o numero
+-- e as citacoes mudaram; a logica e a mesma.
 --
--- *** ELEVACAO: concede ao dono administrativo (nekkora_admin_owner, 086) LEITURA DE COLUNAS ESPECIFICAS de tabelas dos
+-- *** ELEVACAO: concede ao dono administrativo (nekkora_admin_owner, 082) LEITURA DE COLUNAS ESPECIFICAS de tabelas dos
 -- *** clientes, cria politicas de leitura para ele e funcoes SECURITY DEFINER desse dono. Exige a janela de SUPERUSER do
 -- *** migrador (db/bootstrap/aplicar_como_migrador.sh). AUTORIZADA SO EM LABORATORIO; nao esta em elevacao.txt.
 --
@@ -25,7 +25,7 @@
 --   pendentes   = identities.status = 1 (PENDING): cadastro iniciado, e-mail ainda nao confirmado (estado persistido pela 017).
 --   suspensos e encerrados = status 3 e 4: existem no esquema, mas nenhum fluxo do produto os produz hoje.
 --   As categorias por estado NAO se sobrepoem: ativos + pendentes + suspensos + encerrados = cadastrados.
---   Administradores internos (admin_identities, 086) sao outra tabela e nunca entram nesses numeros.
+--   Administradores internos (admin_identities, 082) sao outra tabela e nunca entram nesses numeros.
 --   contas_sem_identidade = contas por organizacao (users) sem identidade global vinculada: contadas a parte, NAO somam ao total
 --   (sao contas, nao pessoas; a mesma pessoa pode ter mais de uma).
 --
@@ -40,7 +40,7 @@
 --                 public.admin_permission_held(uuid, text);
 --   DROP INDEX public.ux_admin_events_usuario_consultado;
 --   (politicas admin_owner_read e privilegios de coluna concedidos a nekkora_admin_owner nas tabelas listadas acima: DROP POLICY
---    e REVOKE SELECT; a restricao de event_type volta a lista da 086 so se nao houver evento 'usuario_consultado')
+--    e REVOKE SELECT; a restricao de event_type volta a lista da 082 so se nao houver evento 'usuario_consultado')
 --   COMMIT;
 
 BEGIN;
@@ -49,10 +49,10 @@ BEGIN;
 DO $$
 BEGIN
     IF to_regclass('public.admin_identities') IS NULL OR to_regprocedure('public.admin_session_require(text, text, smallint[], boolean)') IS NULL THEN
-        RAISE EXCEPTION '087 exige a 086 aplicada';
+        RAISE EXCEPTION '083 exige a 082 aplicada';
     END IF;
     IF to_regprocedure('public.admin_users_metrics(text, text)') IS NOT NULL THEN
-        RAISE EXCEPTION '087: admin_users_metrics ja existe';
+        RAISE EXCEPTION '083: admin_users_metrics ja existe';
     END IF;
 END;
 $$;
@@ -310,10 +310,10 @@ BEGIN
                                   'admin_permission_held') LOOP
         IF pg_get_userbyid(p.proowner) <> 'nekkora_admin_owner' OR NOT p.prosecdef
            OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'], false) OR has_function_privilege('public', p.oid, 'EXECUTE') THEN
-            RAISE EXCEPTION '087: funcao % fora do padrao', p.proname;
+            RAISE EXCEPTION '083: funcao % fora do padrao', p.proname;
         END IF;
         IF (p.proname = 'admin_permission_held') = has_function_privilege('nekkora_platform', p.oid, 'EXECUTE') THEN
-            RAISE EXCEPTION '087: privilegio de execucao indevido em %', p.proname;
+            RAISE EXCEPTION '083: privilegio de execucao indevido em %', p.proname;
         END IF;
     END LOOP;
     -- o dono administrativo nunca le credenciais, segredos, codigos, tokens nem sessoes dos clientes
@@ -321,7 +321,7 @@ BEGIN
                              'identity_auth_challenges', 'identity_email_tokens', 'identity_link_challenges', 'user_credentials',
                              'user_sessions', 'identity_invitations'] LOOP
         IF to_regclass('public.' || t) IS NOT NULL AND has_any_column_privilege('nekkora_admin_owner', 'public.' || t, 'SELECT') THEN
-            RAISE EXCEPTION '087: nekkora_admin_owner nao pode ler %', t;
+            RAISE EXCEPTION '083: nekkora_admin_owner nao pode ler %', t;
         END IF;
     END LOOP;
     -- nem escreve nas tabelas dos clientes
@@ -329,12 +329,12 @@ BEGIN
                              'organization_role_assignments', 'roles'] LOOP
         IF has_any_column_privilege('nekkora_admin_owner', 'public.' || t, 'INSERT') OR has_any_column_privilege('nekkora_admin_owner', 'public.' || t, 'UPDATE')
            OR has_table_privilege('nekkora_admin_owner', 'public.' || t, 'DELETE') THEN
-            RAISE EXCEPTION '087: nekkora_admin_owner nao pode escrever em %', t;
+            RAISE EXCEPTION '083: nekkora_admin_owner nao pode escrever em %', t;
         END IF;
     END LOOP;
     -- e nao le o hash de senha nem colunas fora da lista
     IF has_column_privilege('nekkora_admin_owner', 'public.users', 'email', 'SELECT') THEN
-        RAISE EXCEPTION '087: leitura de coluna fora da lista em users';
+        RAISE EXCEPTION '083: leitura de coluna fora da lista em users';
     END IF;
 END;
 $$;
