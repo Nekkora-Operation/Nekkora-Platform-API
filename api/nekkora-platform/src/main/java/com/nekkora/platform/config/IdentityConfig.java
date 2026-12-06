@@ -266,9 +266,10 @@ public class IdentityConfig {
                                                                   @Value("${nekkora.vinculacao.enabled:false}") boolean linkEnabled,
                                                                   @Value("${nekkora.recuperacao-senha.enabled:false}") boolean recoveryEnabled,
                                                                   @Value("${nekkora.convites.enabled:false}") boolean invitationsEnabled,
-                                                                  @Value("${nekkora.desktop-login.enabled:false}") boolean desktopEnabled) {
+                                                                  @Value("${nekkora.desktop-login.enabled:false}") boolean desktopEnabled,
+                                                                  @Value("${nekkora.admin.recuperacao-senha.enabled:false}") boolean supportRecovery) {
         FilterRegistrationBean<IdentityRoutesGate> r = new FilterRegistrationBean<>(new IdentityRoutesGate(signupEnabled, entryEnabled, creationEnabled,
-                linkEnabled, recoveryEnabled, invitationsEnabled, desktopEnabled));
+                linkEnabled, recoveryEnabled, invitationsEnabled, desktopEnabled).withSupportRecovery(supportRecovery));
         r.setOrder(Ordered.HIGHEST_PRECEDENCE + 2);
         r.addUrlPatterns("/api/*");
         return r;

@@ -132,7 +132,10 @@ class AccessContractTest {
                 com.nekkora.core.web.ApiError.MANAGED_ENVIRONMENT_RESOLUTION_CLOSED, com.nekkora.core.web.ApiError.MANAGED_ENVIRONMENT_REPORT_CONFLICT);
         // NEKKORA-ADMIN-001: motivos da API administrativa, publicados no contrato administrativo (nekkora-admin-v1.yaml, AdminContractTest)
         Set<com.nekkora.core.web.ApiError> soDoAdministrativo = Set.of(com.nekkora.core.web.ApiError.ADMIN_SESSION_ENDED,
-                com.nekkora.core.web.ApiError.ADMIN_MFA_ENROLLMENT_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_PERMISSION_REQUIRED);
+                com.nekkora.core.web.ApiError.ADMIN_MFA_ENROLLMENT_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_PERMISSION_REQUIRED,
+                // ADMIN-003: publicados no contrato administrativo (nekkora-admin-v1.yaml)
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_DISABLED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED,
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE);
         for (com.nekkora.core.web.ApiError e : com.nekkora.core.web.ApiError.values()) {
             assertThat(codigos).as("codigo de erro publicado: " + e.code()).contains(e.code());
             if (e.reason() != null && !soDaMaquina.contains(e) && !soDoAdministrativo.contains(e)) {

@@ -36,10 +36,20 @@ class MailTemplatesTest {
         assertThatThrownBy(() -> t.render(MailSender.Kind.PASSWORD_RECOVERY, null, null)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    /** ADMIN-003: o link do suporte e a mesma pagina da recuperacao da identidade; a mensagem diz que foi o suporte e que ninguem ve a senha. */
+    @Test
+    void recuperacaoPeloSuporteUsaAMesmaPaginaEExplicaOInicio() {
+        MailTemplates.Rendered r = t.render(MailSender.Kind.PASSWORD_RECOVERY_SUPPORT, null, TOKEN);
+        assertThat(r.body()).contains(t.render(MailSender.Kind.PASSWORD_RECOVERY, null, TOKEN).body().lines()
+                        .filter(l -> l.contains(TOKEN)).findFirst().orElseThrow())
+                .contains("suporte da Nekkora iniciou").contains("Ninguem do suporte ve ou define a sua senha").contains("30 minutos");
+        assertThatThrownBy(() -> t.render(MailSender.Kind.PASSWORD_RECOVERY_SUPPORT, null, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     void todoTipoTemModeloEOsAvisosNaoLevamTokenNemLink() {
         Set<MailSender.Kind> comToken = EnumSet.of(MailSender.Kind.IDENTITY_SIGNUP_CONFIRMATION, MailSender.Kind.PASSWORD_RECOVERY,
-                MailSender.Kind.ORG_INVITATION);
+                MailSender.Kind.PASSWORD_RECOVERY_SUPPORT, MailSender.Kind.ORG_INVITATION);
         Set<MailSender.Kind> emergencia = EnumSet.of(MailSender.Kind.NOTICE_MFA_EMERGENCY_HOLDER, MailSender.Kind.NOTICE_MFA_EMERGENCY_ADMIN);
         for (MailSender.Kind k : MailSender.Kind.values()) {
             if (emergencia.contains(k)) {

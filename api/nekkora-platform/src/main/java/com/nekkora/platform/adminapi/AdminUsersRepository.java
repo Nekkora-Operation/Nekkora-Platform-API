@@ -5,7 +5,10 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.nekkora.core.db.IdentityTransactions;
 import com.nekkora.core.db.IdentityTransactions.Mode;
@@ -84,6 +87,25 @@ public final class AdminUsersRepository {
     }
 
     public record Detail(boolean found, JsonNode body) {
+    }
+
+    /**
+     * Recuperacao de senha pelo suporte (088): {@code admin_password_recovery_start} e, NA MESMA transacao, {@code onIssued} com o
+     * resultado quando um token novo foi emitido (a intencao de e-mail). Falha de {@code onIssued} desfaz tudo (token, evento e
+     * registro). Vazio = sessao invalida.
+     */
+    public Optional<JsonNode> passwordRecovery(String tokenHash, String env, UUID identity, UUID operation, String ticket, String reason,
+                                               String recoveryHash, int validitySeconds, UUID correlation, BiConsumer<JdbcClient, JsonNode> onIssued) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> {
+            String t = j.sql("SELECT public.admin_password_recovery_start(?, ?, ?, ?, ?, ?, ?, ?, ?)::text")
+                    .params(tokenHash, env, identity, operation, ticket, reason, recoveryHash, validitySeconds, correlation)
+                    .query(String.class).single();
+            JsonNode n = JSON.readTree(t);
+            if (n.path("novo").asBoolean(false)) {
+                onIssued.accept(j, n);
+            }
+            return t;
+        })));
     }
 
     private static Optional<JsonNode> json(String text) {
