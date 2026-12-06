@@ -4,7 +4,7 @@ info:
   version: 1.0.0-e1
   description: >
     API do aplicativo desktop Nekkora Admin (NEKKORA-ADMIN-001), servida pelo MESMO processo da Platform (nekkora-platform),
-    sob /api/admin/v1, com cadeia de seguranca, identidade, sessoes, chaves de MFA e historico PROPRIOS (migration 086).
+    sob /api/admin/v1, com cadeia de seguranca, identidade, sessoes, chaves de MFA e historico PROPRIOS (migration 082).
     Etapa E1: ativacao, login com MFA obrigatorio, codigos de recuperacao, confirmacao recente, sessao e troca de senha.
     Metricas, usuarios, licencas, recuperacoes de clientes e auditoria vem nas etapas seguintes.
 
