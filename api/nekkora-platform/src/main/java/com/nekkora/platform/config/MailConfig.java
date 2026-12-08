@@ -148,7 +148,7 @@ public class MailConfig {
     @ConditionalOnProperty(name = "nekkora.mail.transport", havingValue = "m365")
     OutboxMailIntents outboxMailIntents(OrgTransactions tx, MailQueueCipher cipher, IdentityHmac hmac, PlatformProperties p) {
         return new OutboxMailIntents(tx, cipher.cipher(), hmac, kind -> switch (kind) {
-            case PASSWORD_RECOVERY -> p.session().passwordRecovery();
+            case PASSWORD_RECOVERY, PASSWORD_RECOVERY_SUPPORT -> p.session().passwordRecovery();
             case IDENTITY_SIGNUP_CONFIRMATION -> p.session().emailVerification();
             case NOTICE_MFA_EMERGENCY_HOLDER, NOTICE_MFA_EMERGENCY_ADMIN, NOTICE_MFA_EMERGENCY_EXECUTED -> Duration.ofHours(23);
             default -> Duration.ofHours(24);

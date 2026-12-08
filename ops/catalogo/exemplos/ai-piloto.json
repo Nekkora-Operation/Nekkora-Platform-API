@@ -1,0 +1,12 @@
+{
+  "_nota": "EXEMPLO DE LABORATORIO. Valores da tabela de 20/11/2026 (Nekkora-Commercial/src/precos.ts, aprovacao pendente PUB-14). Publicar fora do laboratorio exige decisao da titular.",
+  "code": "ai-piloto",
+  "kind": "QUOTE",
+  "title": "Nekkora AI Piloto",
+  "summary": "Desenvolvimento de uma automação sob orçamento, a partir da descrição do seu processo.",
+  "description": "Descreva o processo que você quer automatizar. A Nekkora analisa a solicitação e responde com um orçamento: escopo, prazo, valor e condições. Solicitar é gratuito e não gera cobrança, contrato nem licença.",
+  "includes": ["Análise da solicitação", "Orçamento com escopo, prazo e valor"],
+  "requirements": ["Descrição do processo a automatizar"],
+  "additionalCosts": [],
+  "price": { "mode": "FROM", "amountCents": 10000, "unit": "por automação" }
+}

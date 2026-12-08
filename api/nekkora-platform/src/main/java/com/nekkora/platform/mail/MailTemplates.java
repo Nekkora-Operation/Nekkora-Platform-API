@@ -46,6 +46,12 @@ public final class MailTemplates {
                             + link(organization == null ? "/recuperar-senha" : "/o/" + organization + "/recuperar-senha", token)
                             + "\n\nO link vale por 30 minutos e so pode ser usado uma vez. O fator de autenticacao continua o mesmo."
                             + "\n\nSe voce nao pediu, ignore esta mensagem: a senha atual continua valendo." + RODAPE);
+            case PASSWORD_RECOVERY_SUPPORT -> new Rendered("Recuperacao de senha iniciada pelo suporte da Nekkora",
+                    "O suporte da Nekkora iniciou a recuperacao de senha da sua conta, conforme o atendimento solicitado."
+                            + " Para escolher uma senha nova, abra o link abaixo:\n\n" + link("/recuperar-senha", token)
+                            + "\n\nO link vale por 30 minutos e so pode ser usado uma vez. Ninguem do suporte ve ou define a sua senha."
+                            + " O fator de autenticacao continua o mesmo, e as sessoes abertas continuam ate a senha nova ser confirmada."
+                            + "\n\nSe voce nao pediu ajuda ao suporte, ignore esta mensagem e avise o suporte: a senha atual continua valendo." + RODAPE);
             case NOTICE_PASSWORD_CHANGED -> notice("A senha da sua conta foi alterada",
                     "A senha da sua conta na Nekkora foi alterada. As outras sessoes abertas foram encerradas.");
             case NOTICE_RECOVERY_CODE_USED -> notice("Um codigo de recuperacao foi usado",

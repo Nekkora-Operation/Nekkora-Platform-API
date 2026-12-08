@@ -31,7 +31,9 @@ import tools.jackson.databind.json.JsonMapper;
  * de destino, nunca transferida. A maquina e simulada por SQL com o papel real nekkora_ingestion (o canal dela, por HTTP, e
  * conferido no modulo do gateway: RemoteDeliveryIT).
  */
-@TestPropertySource(properties = {"nekkora.remote-execution.enabled=true", "nekkora.remote-execution.reconcile-seconds=0", "nekkora.resultados.dir=${java.io.tmpdir}/nekkora-platform-it-resultados"})
+@TestPropertySource(properties = {"nekkora.remote-execution.enabled=true", "nekkora.remote-execution.reconcile-seconds=0", "nekkora.resultados.dir=${java.io.tmpdir}/nekkora-platform-it-resultados",
+        // AMBIENTE-PYTHON-001: ligado aqui tambem (mesmo contexto do ManagedEnvironmentIT) - o Python preparado nao muda com a chave ligada
+        "nekkora.managed-environment.enabled=true"})
 class RemoteExecutionIT extends PlatformTestBase {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -91,6 +93,8 @@ class RemoteExecutionIT extends PlatformTestBase {
                                 + "'nekkora-rpa==1.0.0', 'single')",
                 "ALTER TABLE automation_artifacts ENABLE TRIGGER USER");
         BrowserClient b = browser();
+        // R7 (60 por sessao, 2/s) continua valendo: as verificacoes longas fazem mais de 60 pedidos com a mesma sessao
+        b.respeitarR7 = true;
         firstLogin(b, o.id(), new TestUser(o.adminId(), o.adminEmail(), PASSWORD.toCharArray()));
         Setup s = new Setup(o, b, ws, automation, version);
         stepUp(s);
@@ -178,12 +182,19 @@ class RemoteExecutionIT extends PlatformTestBase {
         return a.field("authorizationId");
     }
 
+    /**
+     * AMBIENTE-PYTHON-002 (077): a declaracao DA AUTOMACAO (antiga, de antes da 077) nao e mais criada pela API; aqui ela e gravada
+     * pelo papel real nekkora_platform como estaria no banco, para estes cenarios continuarem provando a regra que vale para ela
+     * (todas as versoes sem declaracao propria a usam). A declaracao por versao e provada em RuntimeRequirementsByVersionIT.
+     */
     private void declare(Setup s, String text) {
-        Integer current = Integer.valueOf(valueUnchecked("SELECT coalesce(max(revision_number), 0) FROM automation_runtime_requirements WHERE automation_id = '"
+        int next = Integer.parseInt(valueUnchecked("SELECT coalesce(max(revision_number), 0) + 1 FROM automation_runtime_requirements WHERE automation_id = '"
                 + s.automation() + "'"));
-        String body = text == null ? "{\"source\":\"PACKAGE\"" : "{\"source\":\"TEXT\",\"text\":" + JSON.writeValueAsString(text);
-        assertThat(put(s.admin(), s.o() + "/automations/" + s.automation() + "/runtime-requirements", body + (current == 0 ? "" : ",\"expectedRevision\":" + current) + "}")
-                .status()).isEqualTo(201);
+        java.util.List<String> deps = text == null ? java.util.List.of() : com.nekkora.platform.artifact.RequirementsText.parse(text).dependencies();
+        String sql = "INSERT INTO automation_runtime_requirements (automation_id, revision_number, organization_id, workspace_id, source, dependencies, "
+                + "content_sha256, declared_by_membership_id) VALUES ('" + s.automation() + "', " + next + ", '" + s.org().id() + "', '" + s.workspace() + "', "
+                + (text == null ? 1 : 3) + ", '" + JSON.writeValueAsString(deps) + "'::jsonb, repeat('a', 64), '" + s.org().adminMembership() + "')";
+        assertThat(as("nekkora_platform", s.org().id(), sql)).as(sql).isEqualTo("OK");
     }
 
     private static String body(Setup s, Machine m, UUID key) {
@@ -964,6 +975,33 @@ class RemoteExecutionIT extends PlatformTestBase {
     private com.nekkora.platform.admin.RemoteRetention retention;
 
     @org.springframework.beans.factory.annotation.Autowired
+    private com.nekkora.platform.admin.RemoteExecutionService remoteService;
+
+    /** LICENCIAMENTO-002: a disponibilidade lida, com o fim da entrega, o prazo e a data limite coerentes entre si. */
+    private static JsonNode availability(JsonNode read, String state, Integer days, String deliveryEnd) {
+        JsonNode a = read.get("availability");
+        assertThat(a.get("state").asString()).as(read.toString()).isEqualTo(state);
+        if (days != null) {
+            assertThat(a.get("days").asInt()).isEqualTo(days);
+        }
+        if (deliveryEnd == null) {
+            assertThat(a.get("deliveryEnd").isNull()).isTrue();
+            assertThat(a.get("startsAt").isNull()).as("a contagem ainda nao comecou").isTrue();
+            assertThat(a.get("availableUntil").isNull()).isTrue();
+        } else {
+            assertThat(a.get("deliveryEnd").asString()).isEqualTo(deliveryEnd);
+            java.time.OffsetDateTime starts = java.time.OffsetDateTime.parse(a.get("startsAt").asString());
+            java.time.OffsetDateTime until = java.time.OffsetDateTime.parse(a.get("availableUntil").asString());
+            assertThat(java.time.Duration.between(starts, until)).isEqualTo(java.time.Duration.ofDays(a.get("days").asInt()));
+        }
+        return a;
+    }
+
+    private static java.time.Duration ago(JsonNode a) {
+        return java.time.Duration.between(java.time.OffsetDateTime.parse(a.get("startsAt").asString()), java.time.OffsetDateTime.now());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     private com.nekkora.core.db.OrgTransactions orgTransactions;
 
     private static final String RESULTS_DIR = System.getProperty("java.io.tmpdir") + "/nekkora-platform-it-resultados";
@@ -1036,7 +1074,8 @@ class RemoteExecutionIT extends PlatformTestBase {
         Machine f = machine(s, "FalhaNaRemocao", true);
         Machine g = machine(s, "SemProgresso", true);
         Machine h = machine(s, "Incerta", true);
-        for (Machine m : new Machine[] {a, b, c, d, e, f, g, h}) {
+        Machine i = machine(s, "EmExecucao", true);
+        for (Machine m : new Machine[] {a, b, c, d, e, f, g, h, i}) {
             heartbeat(s, m, true);
             authorize(s, m);
         }
@@ -1099,7 +1138,39 @@ class RemoteExecutionIT extends PlatformTestBase {
         // a presenca da maquina NAO renova o prazo
         heartbeat(s, g, true);
         heartbeat(s, h, true);
+        // I: ainda em execucao - a entrega nao terminou
+        String running = runningWithLines(s, i, 1);
         String before = value("SELECT count(*) FROM remote_attempt_log_lines WHERE organization_id = '" + s.org().id() + "'");
+
+        // --- LICENCIAMENTO-002: a leitura diz ate quando o conteudo fica disponivel
+        // retencao desligada no ambiente: nada e removido automaticamente, e a leitura nao inventa data
+        remoteService.retentionPolicy(false, 30, 30);
+        availability(read(s, inTime, "logs"), "NO_RETENTION", 30, null);
+        availability(read(s, keeps, "results"), "NO_RETENTION", 30, null);
+        remoteService.retentionPolicy(true, 30, 30);
+        try {
+            // E: entrega concluida ha 29 dias - o prazo corre desde o fechamento e vence em cerca de 1 dia
+            JsonNode inTimeAvail = availability(read(s, inTime, "logs"), "SCHEDULED", 30, "CLOSED");
+            assertThat(ago(inTimeAvail)).isBetween(java.time.Duration.ofDays(29).minusMinutes(5), java.time.Duration.ofDays(29).plusMinutes(5));
+            assertThat(read(s, inTime, "logs").get("expiration").isNull()).isTrue();
+            // D: resultados entregues agora - disponiveis por 30 dias a partir do fechamento do envio
+            JsonNode keepsAvail = availability(read(s, keeps, "results"), "SCHEDULED", 30, "CLOSED");
+            assertThat(ago(keepsAvail)).isLessThan(java.time.Duration.ofMinutes(5));
+            // B: terminou agora e a maquina nao fechou o envio - entrega incompleta; se nada mais chegar, vence no teto
+            JsonNode openAvail = availability(read(s, open, "logs"), "INCOMPLETE_DELIVERY", 30, "NO_PROGRESS");
+            assertThat(ago(openAvail)).isLessThan(java.time.Duration.ofMinutes(5));
+            // H: incerta - nao vence enquanto for incerta
+            availability(read(s, uncertain, "logs"), "UNCERTAIN", 30, null);
+            // I: em execucao - o prazo comeca quando a entrega terminar
+            availability(read(s, running, "logs"), "WAITING_DELIVERY", 30, null);
+            availability(read(s, running, "results"), "WAITING_DELIVERY", 30, null);
+            // o teto sem progresso pode ser diferente do prazo
+            remoteService.retentionPolicy(true, 30, 45);
+            availability(read(s, open, "logs"), "INCOMPLETE_DELIVERY", 45, "NO_PROGRESS");
+            availability(read(s, inTime, "logs"), "SCHEDULED", 30, "CLOSED");
+        } finally {
+            remoteService.retentionPolicy(true, 30, 30);
+        }
 
         // antes do ciclo o banco nao deixa a Platform apagar nada: sem vencimento registrado nao ha remocao; e nao aceita vencimento
         // de entrega aberta nem de prazo que nao venceu
@@ -1154,6 +1225,9 @@ class RemoteExecutionIT extends PlatformTestBase {
         assertThat(logs.get("closure").get("lines").asInt()).as("o fechamento fica").isEqualTo(20);
         JsonNode x = logs.get("expiration");
         assertThat(x.get("deliveryEnd").asString()).isEqualTo("CLOSED");
+        // LICENCIAMENTO-002: vencido - a leitura diz desde quando contava e ate quando ficou disponivel
+        JsonNode expiredAvail = availability(logs, "EXPIRED", 30, "CLOSED");
+        assertThat(expiredAvail.get("startsAt").asString()).isEqualTo(x.get("deliveryEndedAt").asString());
         assertThat(x.get("retentionDays").asInt()).isEqualTo(30);
         assertThat(x.get("items").asInt()).isEqualTo(20);
         assertThat(x.get("confirmedAt").isNull()).isFalse();
@@ -1164,6 +1238,7 @@ class RemoteExecutionIT extends PlatformTestBase {
         assertThat(files.get("items").get(1).get("fileName").asString()).as("nome, tamanho e SHA-256 ficam").isEqualTo("so-desta.txt");
         assertThat(files.get("items").get(1).get("sha256").asString()).isEqualTo(only);
         assertThat(files.get("expiration").get("items").asInt()).isEqualTo(2);
+        availability(files, "EXPIRED", 30, "CLOSED");
         assertThat(files.get("expiration").get("confirmedAt").isNull()).isFalse();
         assertThat(stored(s, only)).as("os bytes so desta tentativa sairam do armazenamento").isFalse();
         assertThat(stored(s, shared)).as("os bytes que outra tentativa ainda usa ficam").isTrue();
@@ -1210,9 +1285,12 @@ class RemoteExecutionIT extends PlatformTestBase {
         JsonNode done = read(s, retried, "results");
         assertThat(done.get("expiration").get("confirmedAt").isNull()).isFalse();
         assertThat(done.get("expiration").get("retentionDays").asInt()).isEqualTo(44);
+        availability(done, "EXPIRED", 44, "CLOSED");
         assertThat(done.get("items").get(0).get("available").asBoolean()).isFalse();
         assertThat(stored(s, later)).isFalse();
 
+        // G: venceu sem progresso - entrega incompleta, contada do ultimo progresso
+        availability(incomplete, "EXPIRED", 30, "NO_PROGRESS");
         // repetir nao muda nada
         com.nekkora.platform.admin.RemoteRetention.Cycle again = retention.cycle();
         assertThat(again.failed()).isZero();
@@ -1960,5 +2038,113 @@ class RemoteExecutionIT extends PlatformTestBase {
                 .as("valores decididos: 50 Workers, 5 simultaneas, 50 pendentes").isEqualTo("1=50,2=5,3=50");
         // o papel do servico nao altera os limites
         assertThat(as("nekkora_platform", org, "UPDATE technical_capacity_limits SET limit_value = 9999 WHERE resource_code = 1")).isEqualTo("42501");
+    }
+
+    // ------------------------------------------------------------------ NEKKORA-LICENCIAMENTO-002 (075): bloqueio da Nekkora
+
+    /** Bloqueio aberto pelo procedimento (migrador, 073); so o migrador escreve. */
+    private static void hold(UUID org) {
+        DB.asSuperuser("SET ROLE migrador_nekkora", "INSERT INTO organization_nekkora_holds (organization_id, reason, registered_by) VALUES ('" + org
+                + "', 'bloqueio do teste da 075 por irregularidade', 'suporte (teste 075)')", "RESET ROLE");
+    }
+
+    private static void lift(UUID org) {
+        DB.asSuperuser("SET ROLE migrador_nekkora", "UPDATE organization_nekkora_holds SET lifted_at = clock_timestamp(), lifted_by = 'suporte (teste 075)', "
+                + "lift_reason = 'irregularidade resolvida no teste da 075' WHERE organization_id = '" + org + "' AND lifted_at IS NULL", "RESET ROLE");
+    }
+
+    private static void held(BrowserClient.Response r) {
+        assertThat(r.status()).as(r.body()).isEqualTo(403);
+        assertThat(r.body()).isEqualTo("{\"error\":\"forbidden\",\"reason\":\"organization_held\"}");
+    }
+
+    private static String counts(UUID org) throws Exception {
+        return value("SELECT (SELECT count(*) FROM remote_executions WHERE organization_id = '" + org + "') || '|' || (SELECT count(*) FROM "
+                + "local_run_authorizations WHERE organization_id = '" + org + "') || '|' || (SELECT count(*) FROM agent_enrollments WHERE organization_id = '"
+                + org + "') || '|' || (SELECT count(*) FROM workspaces WHERE organization_id = '" + org + "')");
+    }
+
+    /**
+     * 075 (decisao de 22/11, item 4): com a organizacao BLOQUEADA PELA NEKKORA, trabalho e operacoes NOVOS sao recusados (403
+     * organization_held; o banco reconfere), a sessao continua somente leitura, o que ja comecou termina e entrega, cancelar
+     * continua, o administrador nao desfaz o bloqueio e outra organizacao nao e afetada. Levantado pelo suporte, tudo volta.
+     */
+    @Test
+    void bloqueioDaNekkoraRecusaTrabalhoNovoPreservaOQueJaComecouESoOSuporteLevanta() throws Exception {
+        Setup s = setup();
+        UUID org = s.org().id();
+        Machine m = machine(s, "Bloqueio A", true);
+        Machine m2 = machine(s, "Bloqueio B", true);
+        declare(s, null);
+        heartbeat(s, m, true);
+        heartbeat(s, m2, true);
+        authorize(s, m);
+        authorize(s, m2);
+        BrowserClient.Response running = request(s, m);
+        assertThat(running.status()).as(running.body()).isEqualTo(201);
+        String runningExecution = running.field("remoteExecutionId");
+        String runningAttempt = JSON.readTree(running.body()).get("attempts").get(0).get("attemptId").asString();
+        machineMoves(s, runningAttempt, 2, 3, 4, 5, 6);
+        BrowserClient.Response queued = request(s, m2);
+        assertThat(queued.status()).as(queued.body()).isEqualTo(201);
+        String queuedExecution = queued.field("remoteExecutionId");
+        String queuedAttempt = JSON.readTree(queued.body()).get("attempts").get(0).get("attemptId").asString();
+        // um codigo de pareamento emitido ANTES do bloqueio
+        BrowserClient.Response code = s.admin().post(s.o() + "/agent-enrollments",
+                "{\"workerName\":\"Depois\",\"agentName\":\"Maquina Depois\",\"expiresInMinutes\":15,\"remoteExecution\":true}");
+        assertThat(code.status()).as(code.body()).isEqualTo(201);
+        assertThat(JSON.readTree(s.admin().get(s.o() + "/me").body()).get("organizationHeldByNekkora").asBoolean()).isFalse();
+
+        hold(org);
+
+        // ---- estado e orientacao: a sessao continua e le
+        BrowserClient.Response me = s.admin().get(s.o() + "/me");
+        assertThat(me.status()).as("a sessao continua, somente leitura").isEqualTo(200);
+        assertThat(JSON.readTree(me.body()).get("organizationHeldByNekkora").asBoolean()).isTrue();
+        assertThat(s.admin().get(s.requests()).status()).as("leitura continua").isEqualTo(200);
+        // ---- trabalho e operacoes novos: recusados pela API, nada gravado
+        String before = counts(org);
+        held(request(s, m2));
+        held(s.admin().post(s.o() + "/workspaces/" + s.workspace() + "/local-run-authorizations", "{\"workerId\":\"" + m.worker()
+                + "\",\"automationVersionId\":\"" + s.version() + "\",\"validUntil\":\"" + OffsetDateTime.now(ZoneOffset.UTC).plusDays(5).withNano(0) + "\"}"));
+        held(s.admin().post(s.o() + "/agent-enrollments", "{\"workerName\":\"Nova\",\"agentName\":\"Maquina Nova\",\"expiresInMinutes\":15,\"remoteExecution\":true}"));
+        held(s.admin().post(s.o() + "/remote-executions/" + runningExecution + "/attempts", "{\"agentId\":\"" + m2.agent() + "\"}"));
+        held(s.admin().post(s.o() + "/workspaces", "{\"name\":\"Ambiente novo\"}"));
+        held(put(s.admin(), s.o() + "/automation-versions/" + s.version() + "/runtime-requirements", "{\"items\":[],\"expectedRevision\":1}"));
+        assertThat(counts(org)).as("nada novo gravado").isEqualTo(before);
+        // ---- o banco reconfere (papeis reais): trabalho novo e pareamento com codigo de antes do bloqueio
+        assertThat(as("nekkora_platform", org, "INSERT INTO remote_executions (organization_id, workspace_id, automation_id, automation_version_id, "
+                + "package_fingerprint, package_fingerprint_rule, requirements_revision, effective_dependencies, request_key, requested_by_membership_id) VALUES ('"
+                + org + "', '" + s.workspace() + "', '" + s.automation() + "', '" + s.version() + "', '" + FINGERPRINT + "', '" + EXTERNAL + "', 1, '[]'::jsonb, '"
+                + UUID.randomUUID() + "', '" + s.org().adminMembership() + "')")).as("gatilho da 075 na solicitacao").isEqualTo("23514");
+        assertThat(as("nekkora_ingestion", org, "UPDATE agent_enrollments SET consumed_at = clock_timestamp() WHERE enrollment_id = '"
+                + code.field("enrollmentId") + "'")).as("gatilho da 075 no resgate").isEqualTo("23514");
+        // ---- a tentativa que ainda nao comecou nao e lancada
+        assertThat(valueIn("nekkora_ingestion", org, "SELECT public.remote_attempt_blocker('" + org + "', '" + queuedExecution + "', '" + m2.agent() + "', '"
+                + m2.worker() + "', authorization_id) FROM remote_attempts WHERE attempt_id = '" + queuedAttempt + "'")).isEqualTo("ORGANIZATION_HELD");
+        // ---- o que ja comecou termina e entrega
+        result(s, runningAttempt, 1, "retorno.txt", "conteudo", "c0".repeat(32));
+        machineMoves(s, runningAttempt, 7);
+        JsonNode done = JSON.readTree(s.admin().get(s.o() + "/remote-executions/" + runningExecution).body());
+        assertThat(done.get("attempts").get(0).get("state").asString()).as("a execucao iniciada antes do bloqueio conclui").isEqualTo("SUCCEEDED");
+        // ---- cancelar o que ficou na fila continua (reduz, nao lanca)
+        BrowserClient.Response cancel = s.admin().post(s.o() + "/remote-executions/" + queuedExecution + "/cancel", null);
+        assertThat(cancel.status()).as(cancel.body()).isEqualTo(200);
+        // ---- o administrador (papel da aplicacao) nao desfaz nem le o motivo; isolamento entre organizacoes
+        assertThat(as("nekkora_platform", org, "UPDATE organization_nekkora_holds SET lifted_at = now(), lifted_by = 'admin', lift_reason = 'desfazer pelo admin'"))
+                .isEqualTo("42501");
+        assertThat(as("nekkora_platform", org, "SELECT reason FROM organization_nekkora_holds")).isEqualTo("42501");
+        UUID other = newOrganization().id();
+        assertThat(valueIn("nekkora_platform", other, "SELECT public.organization_held('" + org + "')")).as("outra organizacao nao enxerga").isEqualTo("f");
+        assertThat(valueIn("nekkora_platform", other, "SELECT count(*) FROM organization_nekkora_holds")).isEqualTo("0");
+        assertThat(value("SELECT status FROM organizations WHERE organization_id = '" + org + "'")).as("separado da desativacao: a situacao nao muda").isEqualTo("1");
+
+        // ---- o suporte levanta: tudo volta
+        lift(org);
+        assertThat(JSON.readTree(s.admin().get(s.o() + "/me").body()).get("organizationHeldByNekkora").asBoolean()).isFalse();
+        BrowserClient.Response again = request(s, m2);
+        assertThat(again.status()).as(again.body()).isEqualTo(201);
+        assertThat(value("SELECT count(*) || '|' || count(*) FILTER (WHERE lifted_at IS NOT NULL AND lift_reason IS NOT NULL) FROM organization_nekkora_holds "
+                + "WHERE organization_id = '" + org + "'")).as("historico: o bloqueio fica, levantado com quem e motivo").isEqualTo("1|1");
     }
 }

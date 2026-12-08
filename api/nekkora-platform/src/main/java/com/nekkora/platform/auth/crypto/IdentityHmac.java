@@ -41,6 +41,11 @@ public final class IdentityHmac {
         return mac("global|" + normalize(email));
     }
 
+    /** Administrador interno (NEKKORA-ADMIN-001): "admin|" + e-mail normalizado. Nunca colide com a chave global nem com a de organizacao. */
+    public String admin(String email) {
+        return mac("admin|" + normalize(email));
+    }
+
     private String mac(String value) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");

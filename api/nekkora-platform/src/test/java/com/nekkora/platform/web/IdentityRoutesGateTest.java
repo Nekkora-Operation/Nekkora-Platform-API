@@ -66,6 +66,28 @@ class IdentityRoutesGateTest {
         }
     }
 
+    /**
+     * ADMIN-003 (D9): a chave da recuperacao pelo SUPORTE abre so a CONFIRMACAO do link (com a entrada geral), nunca o pedido publico;
+     * com a chave publica ligada, nada muda.
+     */
+    @Test
+    void chaveDoSuporteAbreSoAConfirmacao() throws Exception {
+        for (boolean entrada : new boolean[] {false, true}) {
+            for (boolean publica : new boolean[] {false, true}) {
+                for (boolean suporte : new boolean[] {false, true}) {
+                    IdentityRoutesGate g = new IdentityRoutesGate(false, entrada, false, false, publica).withSupportRecovery(suporte);
+                    String caso = "entrada=" + entrada + " publica=" + publica + " suporte=" + suporte;
+                    assertThat(passa(g, "POST", IdentityAuthController.PASSWORD_RESET_REQUEST)).as(caso + " pedido").isEqualTo(entrada && publica);
+                    assertThat(passa(g, "POST", "/api/v1/auth/password-re%73et/request")).as(caso + " pedido escapado").isEqualTo(entrada && publica);
+                    assertThat(passa(g, "POST", IdentityAuthController.PASSWORD_RESET_CONFIRM)).as(caso + " confirmacao")
+                            .isEqualTo(entrada && (publica || suporte));
+                    assertThat(passa(g, "POST", "/api/v1/auth/password-re%73et/confirm")).as(caso + " confirmacao escapada")
+                            .isEqualTo(entrada && (publica || suporte));
+                }
+            }
+        }
+    }
+
     /** Login do aplicativo desktop (AGENT-CLIENT-LOGIN-001): chave propria E a entrada geral; encerrar a sessao nao tem chave. */
     @Test
     void loginDoAplicativoDesktopExigeAsDuasChaves() throws Exception {

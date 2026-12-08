@@ -99,6 +99,28 @@ public final class SecretCipher {
         return runCipher(Cipher.DECRYPT_MODE, c.keyId(), c.nonce(), "mail|" + job + "|" + c.keyId(), c.ciphertext());
     }
 
+    /**
+     * Fator do ADMINISTRADOR interno (NEKKORA-ADMIN-001): instancia SEPARADA desta classe, com as chaves proprias do Admin
+     * ({@code NEKKORA_ADMIN_MFA_CHAVES}), nunca as dos clientes. AAD = "admin|" + instancia + "|" + admin_id + "|" + factor_id + "|" +
+     * key_id: o segredo copiado para outro administrador, outro fator ou outro banco nao decifra.
+     */
+    public Encrypted encryptForAdmin(byte[] secret, UUID instance, UUID admin, UUID factor) {
+        byte[] nonce = new byte[12];
+        RANDOM.nextBytes(nonce);
+        return new Encrypted(runCipher(Cipher.ENCRYPT_MODE, currentKey, nonce, adminAad(instance, admin, factor, currentKey), secret), nonce, currentKey);
+    }
+
+    public byte[] decryptForAdmin(Encrypted c, UUID instance, UUID admin, UUID factor) {
+        if (!keys.containsKey(c.keyId())) {
+            throw new IllegalStateException("key_id desconhecido");
+        }
+        return runCipher(Cipher.DECRYPT_MODE, c.keyId(), c.nonce(), adminAad(instance, admin, factor, c.keyId()), c.ciphertext());
+    }
+
+    private static String adminAad(UUID instance, UUID admin, UUID factor, String keyId) {
+        return "admin|" + instance + "|" + admin + "|" + factor + "|" + keyId;
+    }
+
     private static String identityAad(UUID identity, String keyId) {
         return "identity|" + identity + "|" + keyId;
     }

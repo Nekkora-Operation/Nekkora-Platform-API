@@ -46,7 +46,7 @@ public final class ActivityReads {
              WHERE e.organization_id = :org AND e.workspace_id IN %s
             UNION ALL
             SELECT 'local_agent', r.agent_run_id, r.workspace_id, r.automation_id, r.worker_id, r.registered_at, r.agent_started_at,
-                   r.agent_ended_at, CASE WHEN r.supervisor_state = 4 AND r.supervisor_code = 'AGT-EXT-001' THEN 'no_error_signaled' ELSE %s END,
+                   r.agent_ended_at, %s,
                    r.supervisor_state = 9 AND NOT EXISTS (SELECT 1 FROM public.agent_run_reconciliations c WHERE c.agent_run_id = r.agent_run_id)
               FROM public.agent_runs r
              WHERE r.organization_id = :org AND r.workspace_id IN %s AND r.platform_execution_id IS NULL
@@ -66,7 +66,7 @@ public final class ActivityReads {
                                   WHERE z.organization_id = x.organization_id AND z.remote_execution_id = x.remote_execution_id
                                   ORDER BY z.attempt_number DESC LIMIT 1) t ON true
              WHERE x.organization_id = :org AND x.workspace_id IN %s
-            """.formatted(ExecutionSummaryReads.PLATFORM_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.RUN_OUTCOME,
+            """.formatted(ExecutionSummaryReads.PLATFORM_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.RUN_OUTCOME_SIGNALED,
             ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.REQUEST_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.REMOTE_OUTCOME,
             ExecutionSummaryReads.VISIBLE);
 
@@ -109,13 +109,16 @@ public final class ActivityReads {
         }
         String sql = """
                 SELECT u.kind, u.id, u.workspace_id, w.name AS workspace_name, u.automation_id, a.name AS automation_name, u.worker_id,
-                       k.name AS worker_name, ag.name AS computer_name, u.requested_at, u.started_at, u.ended_at, u.outcome, u.attention
+                       k.name AS worker_name, ag.name AS computer_name, u.requested_at, u.started_at, u.ended_at, u.outcome, u.attention,
+                       so.schedule_id, sc.name AS schedule_name
                   FROM (%s) u
                   JOIN public.workspaces w ON w.organization_id = :org AND w.workspace_id = u.workspace_id
                   JOIN public.automations a ON a.organization_id = :org AND a.automation_id = u.automation_id
                   LEFT JOIN public.workers k ON k.organization_id = :org AND k.worker_id = u.worker_id
                   LEFT JOIN public.worker_agent_assignments wa ON wa.organization_id = :org AND wa.worker_id = u.worker_id AND wa.status = 1
                   LEFT JOIN public.agents ag ON ag.organization_id = :org AND ag.agent_id = wa.agent_id
+                  LEFT JOIN public.remote_schedule_occurrences so ON u.kind = 'remote' AND so.organization_id = :org AND so.remote_execution_id = u.id
+                  LEFT JOIN public.remote_schedules sc ON sc.organization_id = :org AND sc.schedule_id = so.schedule_id
                 """.formatted(UNIFIED) + where + " ORDER BY u.requested_at DESC, u.id DESC LIMIT :limit";
         JdbcClient.StatementSpec q = access.visibleWorkspacesQuery(j, sql, org, membership, READ).param("org", org).param("limit", f.limit() + 1);
         if (f.from() != null && !"in_progress".equals(f.tab())) {
@@ -190,6 +193,11 @@ public final class ActivityReads {
         m.put("requestedAt", rs.getObject("requested_at", OffsetDateTime.class));
         m.put("startedAt", rs.getObject("started_at", OffsetDateTime.class));
         m.put("endedAt", rs.getObject("ended_at", OffsetDateTime.class));
+        // AGENDAMENTO-001: a solicitacao remota veio de um agendamento (ausente = pedida por uma pessoa)
+        UUID schedule = rs.getObject("schedule_id", UUID.class);
+        if (schedule != null) {
+            m.put("schedule", ref(schedule, rs.getString("schedule_name")));
+        }
         return m;
     }
 

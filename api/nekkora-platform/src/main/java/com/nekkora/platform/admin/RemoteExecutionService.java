@@ -53,7 +53,9 @@ public class RemoteExecutionService {
      * pode). {@code authorization}: nula se nunca houve autorizacao desta versao para o Worker.
      */
     public record Candidate(UUID agentId, String agentName, UUID workerId, String workerName, boolean requestable, List<String> missing,
-                            AuthorizationInfo authorization, PythonChoice python, DependencyCheck dependencyCheck) {
+                            AuthorizationInfo authorization, PythonChoice python, DependencyCheck dependencyCheck,
+                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                            ManagedEnvironmentService.CandidateEnvironment managedEnvironment) {
     }
 
     /**
@@ -92,8 +94,8 @@ public class RemoteExecutionService {
                        c.answer_valid_until > clock_timestamp(),
                        EXISTS (SELECT 1 FROM public.automation_python_selections s WHERE s.organization_id = c.organization_id
                                   AND s.automation_id = c.automation_id AND s.agent_id = c.agent_id AND s.environment_id = c.environment_id)
-                       AND c.requirements_revision = (SELECT max(r.revision_number) FROM public.automation_runtime_requirements r
-                                                       WHERE r.organization_id = c.organization_id AND r.automation_id = c.automation_id)
+                       AND c.requirements_revision = public.automation_requirements_revision_for(c.organization_id, c.automation_id,
+                                                       public.automation_latest_published_version(c.organization_id, c.automation_id))
                   FROM public.remote_dependency_checks c
                  WHERE c.organization_id = ? AND c.automation_id = ? AND c.agent_id = ? ORDER BY c.requested_at DESC, c.check_id LIMIT 1
                 """).param(org).param(automation).param(agent).query((rs, n) -> {
@@ -192,7 +194,9 @@ public class RemoteExecutionService {
                           String refusalReason, String communication, Integer exitCode, OffsetDateTime createdAt, OffsetDateTime offerValidUntil,
                           OffsetDateTime offeredAt, OffsetDateTime receivedAt, OffsetDateTime startedAt, OffsetDateTime endedAt, String closureCause,
                           LateReport lateReport, List<Reconciliation> reconciliations, OffsetDateTime machineStillRunningAt, String processes,
-                          OffsetDateTime processesAt) {
+                          OffsetDateTime processesAt,
+                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                          ManagedEnvironmentService.AttemptEnvironment environment) {
         /** Tem processo pendente e ninguem o confirmou ausente (nem a maquina, nem uma declaracao): bloqueia a repeticao. */
         public boolean unresolved() {
             return ("ENDED_UNKNOWN".equals(state) || processes != null) && reconciliations.isEmpty();
@@ -260,7 +264,15 @@ public class RemoteExecutionService {
      */
     public record Execution(UUID remoteExecutionId, UUID workspaceId, UUID automationId, UUID automationVersionId, int versionNumber, String state,
                             int requirementsRevision, List<String> dependencies, OffsetDateTime requestedAt, OffsetDateTime cancelRequestedAt,
-                            List<Attempt> attempts, String workspaceName, String automationName, boolean waitingForSlot) {
+                            List<Attempt> attempts, String workspaceName, String automationName, boolean waitingForSlot, String environmentMode,
+                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Origin origin) {
+    }
+
+    /**
+     * AGENDAMENTO-001: de onde veio a solicitacao, so quando foi um AGENDAMENTO (ausente = pedida por uma pessoa). As solicitacoes
+     * automaticas sao do agendador: o requested_by delas e o responsavel do agendamento, mas a tela nao as mostra como clique dele.
+     */
+    public record Origin(String kind, UUID scheduleId, String scheduleName, UUID occurrenceId, OffsetDateTime scheduledFor) {
     }
 
     public record Created(Execution execution, boolean created) {
@@ -288,6 +300,26 @@ public class RemoteExecutionService {
      */
     private static final String UNCONFIRMED = com.nekkora.core.remote.AttemptReconciliation.machineHolds("a", com.nekkora.core.remote.AttemptReconciliation.Hold.UNCERTAIN);
     private final com.nekkora.core.artifact.ResultStore results;
+    /** AMBIENTE-PYTHON-001: o ambiente por execucao (nulo ou desligado: so o Python preparado). */
+    private ManagedEnvironmentService managed;
+
+    public RemoteExecutionService managedEnvironments(ManagedEnvironmentService service) {
+        this.managed = service;
+        return this;
+    }
+
+    /** AGENDAMENTO-001: as chaves, para a validacao do agendamento. */
+    boolean remoteEnabled() {
+        return enabled;
+    }
+
+    boolean managedAvailable() {
+        return managedEnabled();
+    }
+
+    private boolean managedEnabled() {
+        return managed != null && managed.enabled();
+    }
 
     /**
      * {@code offerMinutes}: quanto tempo a tentativa espera a maquina receber antes de expirar (padrao de laboratorio: 15).
@@ -314,6 +346,13 @@ public class RemoteExecutionService {
         return actions.read(org, j -> {
             actions.requireActor(j, org, actor, token);
             access.requireWorkspace(j, org, actor.membershipId(), workspaceId, "automation.read");
+            return candidatesIn(j, org, workspaceId, versionId);
+        });
+    }
+
+    /** As maquinas candidatas, para quem ja esta no contexto e ja conferiu a permissao (AGENDAMENTO-001 usa a mesma lista). */
+    List<Candidate> candidatesIn(JdbcClient j, UUID org, UUID workspaceId, UUID versionId) {
+        {
             Version v = version(j, org, workspaceId, versionId);
             List<String> common = commonMissing(j, org, versionId, v);
             return j.sql("""
@@ -386,10 +425,11 @@ public class RemoteExecutionService {
                     }
                 }
                 return new Candidate(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), missing.isEmpty(),
-                        List.copyOf(missing), info, python, null);
+                        List.copyOf(missing), info, python, null, null);
             }).list().stream().map(c -> new Candidate(c.agentId(), c.agentName(), c.workerId(), c.workerName(), c.requestable(), c.missing(),
-                    c.authorization(), c.python(), latestCheck(j, org, v.automationId(), c.agentId()))).toList();
-        });
+                    c.authorization(), c.python(), latestCheck(j, org, v.automationId(), c.agentId()),
+                    managedEnabled() ? ManagedEnvironmentService.candidate(j, org, v.automationId(), c.agentId(), versionId) : null)).toList();
+        }
     }
 
     // ------------------------------------------------------------------ escolha do Python
@@ -462,22 +502,35 @@ public class RemoteExecutionService {
 
     public Created request(UUID org, ValidSession actor, String token, UUID workspaceId, UUID versionId, UUID agentId, UUID requestKey,
                            VersionAcceptance acceptance) {
-        if (versionId == null || agentId == null || requestKey == null) {
+        return request(org, actor, token, workspaceId, versionId, agentId, requestKey, acceptance, null);
+    }
+
+    /**
+     * AMBIENTE-PYTHON-001: {@code environmentMode} PREPARED (ausente = PREPARED: o comportamento de sempre) ou MANAGED (ambiente
+     * temporario com o lock aceito; exige o aceite vigente e ainda correspondente desta versao nesta maquina).
+     */
+    public Created request(UUID org, ValidSession actor, String token, UUID workspaceId, UUID versionId, UUID agentId, UUID requestKey,
+                           VersionAcceptance acceptance, String environmentMode) {
+        if (versionId == null || agentId == null || requestKey == null || (environmentMode != null && !List.of("PREPARED", "MANAGED").contains(environmentMode))) {
             throw ApiException.invalid("solicitacao");
+        }
+        boolean managedMode = "MANAGED".equals(environmentMode);
+        if (managedMode && !managedEnabled()) {
+            throw new ApiException(ApiError.MANAGED_ENVIRONMENT_UNAVAILABLE, "ambiente_gerenciado_desligado");
         }
         if (!enabled) {
             throw new ApiException(ApiError.REMOTE_EXECUTION_UNAVAILABLE, "execucao_remota_desligada");
         }
         try {
-            return requestOnce(org, actor, token, workspaceId, versionId, agentId, requestKey, acceptance);
+            return requestOnce(org, actor, token, workspaceId, versionId, agentId, requestKey, acceptance, managedMode);
         } catch (DuplicateKeyException race) {
             // dois envios concorrentes com a mesma chave: o segundo le o primeiro
-            return requestOnce(org, actor, token, workspaceId, versionId, agentId, requestKey, acceptance);
+            return requestOnce(org, actor, token, workspaceId, versionId, agentId, requestKey, acceptance, managedMode);
         }
     }
 
     private Created requestOnce(UUID org, ValidSession actor, String token, UUID workspaceId, UUID versionId, UUID agentId, UUID requestKey,
-                                VersionAcceptance acceptance) {
+                                VersionAcceptance acceptance, boolean managedMode) {
         return actions.write(org, j -> {
             actions.requireActor(j, org, actor, token);
             access.requireWorkspace(j, org, actor.membershipId(), workspaceId, "automation.execute");
@@ -488,38 +541,114 @@ public class RemoteExecutionService {
             if (existing != null) {
                 Execution same = execution(j, org, existing);
                 if (!same.workspaceId().equals(workspaceId) || !same.automationVersionId().equals(versionId)
-                        || same.attempts().isEmpty() || !same.attempts().get(0).agentId().equals(agentId)) {
+                        || same.attempts().isEmpty() || !same.attempts().get(0).agentId().equals(agentId)
+                        || !same.environmentMode().equals(managedMode ? "MANAGED" : "PREPARED")) {
                     throw AccessActions.refuse(Failure.CONFLICT, "chave_da_solicitacao_com_outro_conteudo");
                 }
                 return new Created(same, false);
             }
-            Version v = version(j, org, workspaceId, versionId);
-            // 064: o direito ao servico. No modelo por licenca, a automacao precisa de licenca vigente para trabalho novo
-            LicenseGate.requireForNewWork(j, org, v.automationId());
-            // antes de qualquer outra exigencia, e antes de gravar: so pacote Python externo e executado remotamente
-            requireSupported(v.rule());
-            requireRegistered(j, org, versionId, v.fingerprint(), v.rule());
-            RuntimeRequirementsService.View requirements = RuntimeRequirementsService.view(j, org, v.automationId());
-            if (requirements.declared() == null) {
-                throw new ApiException(ApiError.REMOTE_REQUIREMENTS_NOT_DECLARED, "dependencias_nao_declaradas");
-            }
-            if (!requirements.effective().resolved()) {
-                throw new ApiException(ApiError.REMOTE_REQUIREMENTS_CONFLICT, "dependencias_em_conflito");
-            }
-            ArrayNode frozen = JSON.createArrayNode();
-            requirements.effective().dependencies().forEach(frozen::add);
-            Target target = target(j, org, workspaceId, versionId, agentId, actor.membershipId(), acceptance);
-            requireCapacity(j, org);
-            UUID id = j.sql("""
-                    INSERT INTO public.remote_executions (organization_id, workspace_id, automation_id, automation_version_id, package_fingerprint,
-                        package_fingerprint_rule, requirements_revision, effective_dependencies, request_key, requested_by_membership_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) RETURNING remote_execution_id
-                    """).param(org).param(workspaceId).param(v.automationId()).param(versionId).param(v.fingerprint()).param(v.rule())
-                    .param(requirements.declared().revision()).param(frozen.toString()).param(requestKey).param(actor.membershipId()).query(UUID.class).single();
-            attempt(j, org, id, 1, target, actor.membershipId());
+            UUID id = createRequest(j, org, workspaceId, versionId, agentId, requestKey, actor.membershipId(), acceptance, managedMode, null, null);
             LOG.info("evento=execucao_remota.solicitada solicitacao={} correlacao={}", id, AccessActions.correlation());
             return new Created(execution(j, org, id), true);
         });
+    }
+
+    /**
+     * AGENDAMENTO-001: o que a solicitacao agendada exige que AINDA seja o mesmo do que foi salvo no agendamento (D7): a escolha do
+     * Python desta automacao nesta maquina (instalacao e versao) e, no ambiente por execucao, o aceite vigente. Diferente: nada e
+     * adotado em silencio - a solicitacao e recusada ({@link ScheduledReferenceChanged}).
+     */
+    record Expected(String pythonEnvironmentId, String pythonVersion, UUID managedAuthorizationId) {
+    }
+
+    /** A referencia salva no agendamento nao e mais a vigente (D7). {@code what}: PYTHON_CHANGED ou ACCEPTANCE_CHANGED. */
+    static final class ScheduledReferenceChanged extends RuntimeException {
+        final String what;
+
+        ScheduledReferenceChanged(String what) {
+            super(what, null, false, false);
+            this.what = what;
+        }
+    }
+
+    /**
+     * O NUCLEO da solicitacao, comum a porta manual e a agendada (AGENDAMENTO-001): as mesmas exigencias, na mesma ordem, e a
+     * mesma gravacao. Quem chama ja conferiu quem pede (sessao, permissao e confirmacao na manual; o responsavel na agendada),
+     * travou a organizacao e tratou a repeticao da chave. {@code offerUntil}: nulo = a janela padrao contada de agora (manual);
+     * preenchido = o prazo fixo da agendada (horario previsto + tolerancia). {@code expected}: so na agendada.
+     */
+    private UUID createRequest(JdbcClient j, UUID org, UUID workspaceId, UUID versionId, UUID agentId, UUID requestKey, UUID membership,
+                               VersionAcceptance acceptance, boolean managedMode, OffsetDateTime offerUntil, Expected expected) {
+        Version v = version(j, org, workspaceId, versionId);
+        // 064: o direito ao servico. No modelo por licenca, a automacao precisa de licenca vigente para trabalho novo
+        LicenseGate.requireForNewWork(j, org, v.automationId());
+        // antes de qualquer outra exigencia, e antes de gravar: so pacote Python externo e executado remotamente
+        requireSupported(v.rule());
+        requireRegistered(j, org, versionId, v.fingerprint(), v.rule());
+        // AMBIENTE-PYTHON-001 (correcao A1): a lista efetiva e a DESTA versao (o manifesto dela), nao a da ultima publicada
+        RuntimeRequirementsService.View requirements = RuntimeRequirementsService.view(j, org, v.automationId(), versionId);
+        if (requirements.declared() == null) {
+            throw new ApiException(ApiError.REMOTE_REQUIREMENTS_NOT_DECLARED, "dependencias_nao_declaradas");
+        }
+        if (!requirements.effective().resolved()) {
+            throw new ApiException(ApiError.REMOTE_REQUIREMENTS_CONFLICT, "dependencias_em_conflito");
+        }
+        ArrayNode frozen = JSON.createArrayNode();
+        requirements.effective().dependencies().forEach(frozen::add);
+        Target target = target(j, org, workspaceId, versionId, agentId, membership, acceptance);
+        if (expected != null) {
+            PythonChoice now = j.sql("SELECT environment_id, python_version, selected_at FROM public.automation_python_selections "
+                            + "WHERE organization_id = ? AND automation_id = ? AND agent_id = ?").param(org).param(v.automationId()).param(agentId)
+                    .query((rs, n) -> new PythonChoice(rs.getString(1), rs.getString(2), true, rs.getObject(3, OffsetDateTime.class))).optional().orElse(null);
+            if (now == null || !now.environmentId().equals(expected.pythonEnvironmentId()) || !now.pythonVersion().equals(expected.pythonVersion())) {
+                throw new ScheduledReferenceChanged("PYTHON_CHANGED");
+            }
+        }
+        ManagedEnvironmentService.Snapshot env = managedMode ? managed.requireForRequest(j, org, v.automationId(), versionId, agentId) : null;
+        if (expected != null && managedMode && !env.authorizationId().equals(expected.managedAuthorizationId())) {
+            throw new ScheduledReferenceChanged("ACCEPTANCE_CHANGED");
+        }
+        requireCapacity(j, org);
+        UUID id = j.sql("""
+                INSERT INTO public.remote_executions (organization_id, workspace_id, automation_id, automation_version_id, package_fingerprint,
+                    package_fingerprint_rule, requirements_revision, effective_dependencies, request_key, requested_by_membership_id, environment_mode)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?) RETURNING remote_execution_id
+                """).param(org).param(workspaceId).param(v.automationId()).param(versionId).param(v.fingerprint()).param(v.rule())
+                .param(requirements.declared().revision()).param(frozen.toString()).param(requestKey).param(membership)
+                .param((short) (managedMode ? 2 : 1)).query(UUID.class).single();
+        UUID attemptId = attempt(j, org, id, 1, target, membership, offerUntil);
+        if (env != null) {
+            ManagedEnvironmentService.snapshot(j, org, attemptId, env);
+        }
+        return id;
+    }
+
+    /**
+     * A porta AGENDADA (AGENDAMENTO-001), na transacao do ciclo (contexto da organizacao ja definido; a ocorrencia e gravada na
+     * mesma transacao por quem chama). Sem sessao: quem pede e o responsavel do agendamento, cuja autorizacao o ciclo conferiu e o
+     * banco reconfere (046). Exige as chaves ligadas e confere o bloqueio da Nekkora EXPLICITAMENTE (na manual ele e conferido
+     * no filtro das requisicoes). A chave da solicitacao e a propria ocorrencia; a oferta vence em {@code offerUntil}.
+     */
+    UUID requestScheduled(JdbcClient j, UUID org, UUID workspaceId, UUID versionId, UUID agentId, UUID occurrenceId, UUID responsible, boolean managedMode,
+                          OffsetDateTime offerUntil, Expected expected) {
+        if (managedMode && !managedEnabled()) {
+            throw new ApiException(ApiError.MANAGED_ENVIRONMENT_UNAVAILABLE, "ambiente_gerenciado_desligado");
+        }
+        if (!enabled) {
+            throw new ApiException(ApiError.REMOTE_EXECUTION_UNAVAILABLE, "execucao_remota_desligada");
+        }
+        actions.accounts().lockOrganization(j, org);
+        if (com.nekkora.core.license.OrganizationHold.held(j, org)) {
+            throw new ApiException(ApiError.ORGANIZATION_HELD, "organizacao_bloqueada");
+        }
+        UUID id = createRequest(j, org, workspaceId, versionId, agentId, occurrenceId, responsible, null, managedMode, offerUntil, expected);
+        LOG.info("evento=execucao_remota.solicitada_por_agendamento solicitacao={} ocorrencia={}", id, occurrenceId);
+        return id;
+    }
+
+    /** A execucao remota, para quem ja esta no contexto da organizacao (o agendamento mostra a origem e o andamento). */
+    static Execution read(JdbcClient j, UUID org, UUID id) {
+        return execution(j, org, id);
     }
 
     /**
@@ -572,8 +701,19 @@ public class RemoteExecutionService {
             requireRegistered(j, org, x.automationVersionId(), j.sql("SELECT package_fingerprint FROM public.remote_executions "
                     + "WHERE organization_id = ? AND remote_execution_id = ?").param(org).param(executionId).query(String.class).single(), SUPPORTED_RULE);
             Target target = target(j, org, x.workspaceId(), x.automationVersionId(), agentId, actor.membershipId(), acceptance);
+            // AMBIENTE-PYTHON-001: a nova tentativa mantem o modo da solicitacao; no MANAGED vale o aceite da maquina DE DESTINO
+            ManagedEnvironmentService.Snapshot env = null;
+            if ("MANAGED".equals(x.environmentMode())) {
+                if (!managedEnabled()) {
+                    throw new ApiException(ApiError.MANAGED_ENVIRONMENT_UNAVAILABLE, "ambiente_gerenciado_desligado");
+                }
+                env = managed.requireForRequest(j, org, x.automationId(), x.automationVersionId(), agentId);
+            }
             requireCapacity(j, org);
-            attempt(j, org, executionId, last.attemptNumber() + 1, target, actor.membershipId());
+            UUID attemptId = attempt(j, org, executionId, last.attemptNumber() + 1, target, actor.membershipId(), null);
+            if (env != null) {
+                ManagedEnvironmentService.snapshot(j, org, attemptId, env);
+            }
             LOG.info("evento=execucao_remota.nova_tentativa solicitacao={} tentativa={} correlacao={}", executionId, last.attemptNumber() + 1,
                     AccessActions.correlation());
             return execution(j, org, executionId);
@@ -749,7 +889,68 @@ public class RemoteExecutionService {
                         rs.getObject(4, OffsetDateTime.class), DELIVERY_ENDS.get(rs.getShort(5) - 1), rs.getInt(6))).optional().orElse(null);
     }
 
-    public record Results(UUID attemptId, List<ResultFile> items, ResultsClosure closure, RetentionLoss retentionLoss, ContentExpiration expiration) {
+    public record Results(UUID attemptId, List<ResultFile> items, ResultsClosure closure, RetentionLoss retentionLoss, ContentExpiration expiration,
+                          Availability availability) {
+    }
+
+    // ------------------------------------------------------------------ disponibilidade do conteudo (LICENCIAMENTO-002)
+
+    private boolean retentionActive;
+    private int retentionDays = 30;
+    private int retentionStalledDays = 30;
+
+    /**
+     * A politica de retencao em vigor, para a leitura dizer ATE QUANDO o conteudo fica disponivel. {@code active}: o ciclo da
+     * retencao roda neste ambiente (execucao remota E retencao ligadas). Os prazos sao os mesmos de {@link RemoteRetention}.
+     */
+    public RemoteExecutionService retentionPolicy(boolean active, int days, int stalledDays) {
+        this.retentionActive = active;
+        this.retentionDays = Math.max(1, Math.min(days, 3650));
+        this.retentionStalledDays = Math.max(1, Math.min(stalledDays, 3650));
+        return this;
+    }
+
+    /**
+     * Ate quando o conteudo de uma tentativa (registros ou resultados) fica disponivel na Platform. Calculado a partir do fim da
+     * entrega que o PROPRIO BANCO calcula ({@code remote_attempt_delivery_ended_at}, 057/059), com o prazo em vigor:
+     *
+     * <ul>
+     * <li>{@code EXPIRED}: venceu ({@code expiration} traz o registro); {@code availableUntil} = fim da entrega + prazo aplicado;</li>
+     * <li>{@code SCHEDULED}: a entrega terminou (CLOSED, LOSS_NOTICE ou LINK_ENDED): o prazo ja corre e {@code availableUntil} e a
+     * data a partir da qual o conteudo pode ser removido (o ciclo roda periodicamente);</li>
+     * <li>{@code INCOMPLETE_DELIVERY}: a tentativa terminou, mas a maquina nao fechou o envio. Se nada mais chegar, vence no teto
+     * sem progresso ({@code availableUntil}); um novo item recebido adia a data;</li>
+     * <li>{@code WAITING_DELIVERY}: a tentativa nao terminou; o prazo comeca quando a entrega terminar;</li>
+     * <li>{@code UNCERTAIN}: resultado nao confirmado e sem reconciliacao: nao vence enquanto for incerta;</li>
+     * <li>{@code NO_RETENTION}: a retencao nao esta ligada neste ambiente: nada e removido automaticamente.</li>
+     * </ul>
+     * {@code startsAt}: o inicio da contagem (nulo quando ainda nao comecou). {@code days}: o prazo que vale para este caso.
+     */
+    public record Availability(String state, int days, OffsetDateTime startsAt, String deliveryEnd, OffsetDateTime availableUntil) {
+    }
+
+    private Availability availability(JdbcClient j, UUID org, UUID attemptId, int kind, ContentExpiration expired) {
+        if (expired != null) {
+            return new Availability("EXPIRED", expired.retentionDays(), expired.deliveryEndedAt(), expired.deliveryEnd(),
+                    expired.deliveryEndedAt().plusDays(expired.retentionDays()));
+        }
+        if (!retentionActive) {
+            return new Availability("NO_RETENTION", retentionDays, null, null, null);
+        }
+        record End(OffsetDateTime at, Short how) {
+        }
+        End e = j.sql("SELECT ended_at, how FROM public.remote_attempt_delivery_ended_at(?, ?, ?::smallint)").param(org).param(attemptId).param((short) kind)
+                .query((rs, n) -> new End(rs.getObject(1, OffsetDateTime.class), rs.getObject(2) == null ? null : rs.getShort(2))).optional()
+                .orElse(new End(null, null));
+        if (e.at() == null || e.how() == null) {
+            boolean uncertain = j.sql("SELECT a.state = 13 AND NOT EXISTS (SELECT 1 FROM public.remote_attempt_process_reports p WHERE p.attempt_id = a.attempt_id "
+                    + "AND p.kind IN (1, 2)) FROM public.remote_attempts a WHERE a.organization_id = ? AND a.attempt_id = ?").param(org).param(attemptId)
+                    .query(Boolean.class).optional().orElse(false);
+            return new Availability(uncertain ? "UNCERTAIN" : "WAITING_DELIVERY", retentionDays, null, null, null);
+        }
+        boolean stalled = e.how() == 4;
+        int d = stalled ? retentionStalledDays : retentionDays;
+        return new Availability(stalled ? "INCOMPLETE_DELIVERY" : "SCHEDULED", d, e.at(), DELIVERY_ENDS.get(e.how() - 1), e.at().plusDays(d));
     }
 
     public record ResultsClosure(int sent, int skippedByLimit, OffsetDateTime closedAt) {
@@ -774,7 +975,7 @@ public class RemoteExecutionService {
      * avisos do proprio aplicativo da maquina (EXECUTOR), que ocupam lugar no limite mas nao sao saida da automacao.
      */
     public record Logs(UUID attemptId, List<LogLine> items, int total, int automationLines, int systemLines, Integer nextAfter, LogsClosure closure,
-                       RetentionLoss retentionLoss, ContentExpiration expiration) {
+                       RetentionLoss retentionLoss, ContentExpiration expiration, Availability availability) {
     }
 
     private static final List<String> LOG_CHANNELS = List.of("STDOUT", "STDERR", "EXECUTOR");
@@ -805,8 +1006,9 @@ public class RemoteExecutionService {
                             + "AND attempt_id = ?").param(org).param(attemptId)
                     .query((rs, n) -> new LogsClosure(rs.getInt(1), rs.getLong(2), rs.getObject(3, OffsetDateTime.class))).optional().orElse(null);
             Integer next = items.size() == page && items.get(items.size() - 1).sequence() < total ? items.get(items.size() - 1).sequence() : null;
-            return new Logs(attemptId, items, total, total - counts[1], counts[1], next, closure, retentionLoss(j, org, attemptId, 1),
-                    expiration(j, org, attemptId, 1));
+            ContentExpiration expired = expiration(j, org, attemptId, 1);
+            return new Logs(attemptId, items, total, total - counts[1], counts[1], next, closure, retentionLoss(j, org, attemptId, 1), expired,
+                    availability(j, org, attemptId, 1, expired));
         });
     }
 
@@ -822,7 +1024,8 @@ public class RemoteExecutionService {
             ResultsClosure closure = j.sql("SELECT sent, skipped_by_limit, closed_at FROM public.remote_attempt_result_closures WHERE organization_id = ? "
                             + "AND attempt_id = ?").param(org).param(attemptId)
                     .query((rs, n) -> new ResultsClosure(rs.getInt(1), rs.getInt(2), rs.getObject(3, OffsetDateTime.class))).optional().orElse(null);
-            return new Results(attemptId, items, closure, retentionLoss(j, org, attemptId, 2), expiration(j, org, attemptId, 2));
+            ContentExpiration expired = expiration(j, org, attemptId, 2);
+            return new Results(attemptId, items, closure, retentionLoss(j, org, attemptId, 2), expired, availability(j, org, attemptId, 2, expired));
         });
     }
 
@@ -867,6 +1070,19 @@ public class RemoteExecutionService {
         } catch (java.io.IOException e) {
             throw new ApiException(ApiError.SERVICE_UNAVAILABLE, "armazenamento_de_resultados");
         }
+    }
+
+    /**
+     * AMBIENTE-PYTHON-001 (D7): o registro do preparo do ambiente de uma tentativa MANAGED, ja sem segredos. Exige logs.read.
+     * Vale 30 dias contados do relatorio (com ou sem inicio da automacao); depois, 410 managed_environment_log_expired.
+     */
+    public String environmentLog(UUID org, ValidSession actor, String token, UUID executionId, UUID attemptId) {
+        return actions.read(org, j -> {
+            actions.requireActor(j, org, actor, token);
+            scoped(j, org, actor, executionId, "logs.read");
+            requireAttempt(j, org, executionId, attemptId);
+            return ManagedEnvironmentService.preparationLog(j, org, attemptId);
+        });
     }
 
     private static void requireAttempt(JdbcClient j, UUID org, UUID executionId, UUID attemptId) {
@@ -932,7 +1148,7 @@ public class RemoteExecutionService {
         } else if (!registered(j, org, versionId, v.fingerprint(), v.rule())) {
             out.add("PACKAGE_NOT_REGISTERED");
         }
-        RuntimeRequirementsService.View r = RuntimeRequirementsService.view(j, org, v.automationId());
+        RuntimeRequirementsService.View r = RuntimeRequirementsService.view(j, org, v.automationId(), versionId);
         if (r.declared() == null) {
             out.add("REQUIREMENTS_NOT_DECLARED");
         } else if (!r.effective().resolved()) {
@@ -1051,14 +1267,15 @@ public class RemoteExecutionService {
         com.nekkora.core.license.Capacity.requireRoomInQueue(j, org);
     }
 
-    private void attempt(JdbcClient j, UUID org, UUID executionId, int number, Target t, UUID membership) {
+    /** {@code offerUntil}: nulo = a janela padrao contada de agora; preenchido = prazo fixo (agendamento: horario previsto + tolerancia). */
+    private UUID attempt(JdbcClient j, UUID org, UUID executionId, int number, Target t, UUID membership, OffsetDateTime offerUntil) {
         try {
-            j.sql("""
+            return j.sql("""
                     INSERT INTO public.remote_attempts (organization_id, remote_execution_id, attempt_number, agent_id, worker_id, authorization_id,
                         created_by_membership_id, offer_valid_until)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp() + make_interval(mins => ?))
+                    VALUES (?, ?, ?, ?, ?, ?, ?, coalesce(?::timestamptz, clock_timestamp() + make_interval(mins => ?))) RETURNING attempt_id
                     """).param(org).param(executionId).param(number).param(t.agentId()).param(t.workerId()).param(t.authorizationId()).param(membership)
-                    .param(offerMinutes).update();
+                    .param(offerUntil).param(offerMinutes).query(UUID.class).single();
         } catch (DuplicateKeyException busy) {
             // a reserva e atomica: outra solicitacao chegou a esta maquina (ou a esta solicitacao) entre a conferencia e a gravacao
             throw new ApiException(ApiError.REMOTE_MACHINE_BUSY, "maquina_ocupada");
@@ -1109,7 +1326,7 @@ public class RemoteExecutionService {
                 rs.getObject(13, OffsetDateTime.class), rs.getObject(14, OffsetDateTime.class), rs.getObject(15, OffsetDateTime.class),
                 rs.getObject(16, OffsetDateTime.class), rs.getString(17),
                 rs.getObject(18) == null ? null : new LateReport(STATES.get(rs.getShort(18) - 1), (Integer) rs.getObject(19),
-                        rs.getObject(20, OffsetDateTime.class)), new ArrayList<>(), null, null, null)).list();
+                        rs.getObject(20, OffsetDateTime.class)), new ArrayList<>(), null, null, null, null)).list();
         // 058: o que se sabe do processo de cada tentativa nao confirmada (reconciliacoes e "ainda executa")
         List<Attempt> known = new ArrayList<>();
         for (Attempt a : attempts) {
@@ -1135,7 +1352,8 @@ public class RemoteExecutionService {
             OffsetDateTime processesAt = processes == null ? null : said[5] != null ? said[5] : said[4];
             known.add(new Attempt(a.attemptId(), a.attemptNumber(), a.agentId(), a.agentName(), a.workerId(), a.workerName(), a.state(), a.refusalReason(),
                     a.communication(), a.exitCode(), a.createdAt(), a.offerValidUntil(), a.offeredAt(), a.receivedAt(), a.startedAt(), a.endedAt(),
-                    a.closureCause(), a.lateReport(), List.copyOf(recs), byMachine || processes != null ? null : said[3], processes, processesAt));
+                    a.closureCause(), a.lateReport(), List.copyOf(recs), byMachine || processes != null ? null : said[3], processes, processesAt,
+                    ManagedEnvironmentService.attemptEnvironment(j, org, a.attemptId())));
         }
         List<Attempt> resolved = List.copyOf(known);
         String latest = attempts.isEmpty() ? "QUEUED" : attempts.get(attempts.size() - 1).state();
@@ -1144,8 +1362,11 @@ public class RemoteExecutionService {
                 .query(Boolean.class).single());
         return j.sql("""
                 SELECT x.remote_execution_id, x.workspace_id, x.automation_id, x.automation_version_id, v.version_number, x.requirements_revision,
-                       x.effective_dependencies::text, x.requested_at, x.cancel_requested_at, ws.name, au.name
+                       x.effective_dependencies::text, x.requested_at, x.cancel_requested_at, ws.name, au.name, x.environment_mode,
+                       o.schedule_id, sc.name, o.occurrence_id, o.scheduled_for
                   FROM public.remote_executions x
+                  LEFT JOIN public.remote_schedule_occurrences o ON o.organization_id = x.organization_id AND o.remote_execution_id = x.remote_execution_id
+                  LEFT JOIN public.remote_schedules sc ON sc.organization_id = o.organization_id AND sc.schedule_id = o.schedule_id
                   JOIN public.automation_versions v ON v.organization_id = x.organization_id AND v.automation_version_id = x.automation_version_id
                   JOIN public.workspaces ws ON ws.organization_id = x.organization_id AND ws.workspace_id = x.workspace_id
                   JOIN public.automations au ON au.organization_id = x.organization_id AND au.automation_id = x.automation_id
@@ -1156,7 +1377,8 @@ public class RemoteExecutionService {
             return new Execution(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getObject(4, UUID.class),
                     rs.getInt(5), attempts.isEmpty() ? "QUEUED" : attempts.get(attempts.size() - 1).state(), rs.getInt(6), List.copyOf(deps),
                     rs.getObject(8, OffsetDateTime.class), rs.getObject(9, OffsetDateTime.class), resolved, rs.getString(10), rs.getString(11),
-                    waitingForSlot);
+                    waitingForSlot, rs.getShort(12) == 2 ? "MANAGED" : "PREPARED", rs.getObject(13) == null ? null
+                            : new Origin("SCHEDULE", rs.getObject(13, UUID.class), rs.getString(14), rs.getObject(15, UUID.class), rs.getObject(16, OffsetDateTime.class)));
         }).single();
     }
 }

@@ -127,10 +127,18 @@ class AccessContractTest {
                 // T03b: o envio de resultados e so da maquina (a leitura pelas pessoas usa remote_result_unavailable, publicado)
                 com.nekkora.core.web.ApiError.REMOTE_RESULT_CONFLICT, com.nekkora.core.web.ApiError.REMOTE_RESULT_LIMIT,
                 // T05: os registros sao enviados so pelo canal da maquina
-                com.nekkora.core.web.ApiError.REMOTE_LOG_CONFLICT, com.nekkora.core.web.ApiError.REMOTE_LOG_LIMIT);
+                com.nekkora.core.web.ApiError.REMOTE_LOG_CONFLICT, com.nekkora.core.web.ApiError.REMOTE_LOG_LIMIT,
+                // AMBIENTE-PYTHON-001: a resposta da resolucao e o relatorio do preparo sao so do canal da maquina
+                com.nekkora.core.web.ApiError.MANAGED_ENVIRONMENT_RESOLUTION_CLOSED, com.nekkora.core.web.ApiError.MANAGED_ENVIRONMENT_REPORT_CONFLICT);
+        // NEKKORA-ADMIN-001: motivos da API administrativa, publicados no contrato administrativo (nekkora-admin-v1.yaml, AdminContractTest)
+        Set<com.nekkora.core.web.ApiError> soDoAdministrativo = Set.of(com.nekkora.core.web.ApiError.ADMIN_SESSION_ENDED,
+                com.nekkora.core.web.ApiError.ADMIN_MFA_ENROLLMENT_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_PERMISSION_REQUIRED,
+                // ADMIN-003: publicados no contrato administrativo (nekkora-admin-v1.yaml)
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_DISABLED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED,
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_NO_PASSWORD);
         for (com.nekkora.core.web.ApiError e : com.nekkora.core.web.ApiError.values()) {
             assertThat(codigos).as("codigo de erro publicado: " + e.code()).contains(e.code());
-            if (e.reason() != null && !soDaMaquina.contains(e)) {
+            if (e.reason() != null && !soDaMaquina.contains(e) && !soDoAdministrativo.contains(e)) {
                 assertThat(codigos).as("motivo de erro publicado: " + e.reason()).contains(e.reason());
             }
         }
