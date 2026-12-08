@@ -91,15 +91,136 @@ public final class AdminLicensesService {
             it.put("assigned", l.path("vinculada").asBoolean(false));
             it.put("grantOperation", text(l.path("operacao")));
             it.put("ticket", text(l.path("chamado")));
+            it.put("endedAt", AdminUsersService.instant(l.path("encerradaEm")));
+            it.put("endTicket", text(l.path("chamadoEncerramento")));
+            it.put("automation", automation(l.path("automacao")));
             items.add(it);
         }
+        JsonNode s = n.path("resumo");
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("valid", s.path("validas").asLong());
+        summary.put("inUse", s.path("emUso").asLong());
+        summary.put("available", s.path("disponiveis").asLong());
+        summary.put("scheduled", s.path("futuras").asLong());
+        summary.put("expired", s.path("vencidas").asLong());
+        summary.put("expiredAssigned", s.path("vencidasVinculadas").asLong());
+        summary.put("ended", s.path("encerradas").asLong());
+        summary.put("total", s.path("total").asLong());
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("organization", organization(n.path("organizacao")));
+        r.put("summary", summary);
         r.put("items", items);
         r.put("total", n.path("total").asLong());
         r.put("truncated", n.path("truncated").asBoolean(false));
         r.put("asOf", AdminUsersService.instant(n.path("em")));
         return r;
+    }
+
+    /**
+     * Encerramento de UMA licenca (ajuste da ADMIN-004). Mesmo efeito do ato 3 do operador (063): a licenca deixa de ser vigente e o
+     * vinculo aberto dela e encerrado; nada e apagado. Nao interrompe execucao em andamento: so o trabalho NOVO passa a ser recusado
+     * pelas conferencias que ja existem (064), nas organizacoes do modelo por licenca. Sempre gesto humano.
+     */
+    public Map<String, Object> end(String token, String route, String id, String license, String operation, String reason) {
+        AdminRepository.Current c = auth.requireFull(token, true, route);
+        auth.requirePermission(token, c, READ, route);
+        auth.requirePermission(token, c, WRITE, route);
+        requireEnabled();
+        UUID org = uuid(id, "admin_organizacao_identificador");
+        UUID lic = uuid(license, "admin_licenca_identificador");
+        UUID op = uuid(operation, "admin_operacao_identificador");
+        String r = reason == null ? "" : reason.strip();
+        if (r.length() < MIN_REASON || r.length() > MAX_REASON
+                || r.chars().anyMatch(ch -> Character.isISOControl(ch) && ch != '\n' && ch != '\r' && ch != '\t')) {
+            throw ApiException.invalid("admin_licencas_parametros");
+        }
+        JsonNode n;
+        try {
+            n = guarded(token, c, route, WRITE, () -> repo.licenseEnd(auth.sessionHashOf(token), env(), org, lic, op, r)
+                    .orElseThrow(AdminLicensesService::ended));
+        } catch (RuntimeException e) {
+            if ("55000".equals(AdminUsersRepository.sqlStateOf(e))) {
+                // encerrada por outro caminho entre a conferencia e a gravacao: nada foi gravado
+                LOG.info("evento=admin.licenca_encerramento_recusado admin={} organizacao={} licenca={} motivo=mudou_durante", c.adminId(), org, lic);
+                throw new ApiException(ApiError.ADMIN_LICENSE_ALREADY_ENDED, "admin_licenca_ja_encerrada", null);
+            }
+            throw e;
+        }
+        if (n.has("confirmacao")) {
+            throw new ApiException(ApiError.STEP_UP_REQUIRED, "admin_confirmacao_recente", null);
+        }
+        if (n.has("conflito")) {
+            LOG.info("evento=admin.licenca_encerramento_recusado admin={} organizacao={} licenca={} motivo=operacao_com_outros_dados operacao={}",
+                    c.adminId(), org, lic, op);
+            throw new ApiException(ApiError.ADMIN_LICENSE_OPERATION_CONFLICT, "admin_licencas_operacao", null);
+        }
+        if (n.has("recusa")) {
+            String motivo = n.path("recusa").asString();
+            LOG.info("evento=admin.licenca_encerramento_recusado admin={} organizacao={} licenca={} motivo={}", c.adminId(), org, lic, motivo);
+            throw switch (motivo) {
+                case "inexistente" -> new ApiException(ApiError.NOT_FOUND, "admin_licenca_inexistente", null);
+                case "ja_encerrada" -> new ApiException(ApiError.ADMIN_LICENSE_ALREADY_ENDED, "admin_licenca_ja_encerrada", null);
+                default -> new ApiException(ApiError.CONFLICT, "admin_licenca_" + motivo, null);
+            };
+        }
+        boolean novo = n.path("novo").asBoolean(false);
+        LOG.info("evento=admin.licenca_encerrada admin={} organizacao={} licenca={} operacao={} vinculada={} registro={} novo={}", c.adminId(), org,
+                lic, op, !n.path("automacao").isNull() && !n.path("automacao").isMissingNode(), n.path("evento").asLong(), novo);
+        Map<String, Object> out = endResultMap(n);
+        out.put("status", novo ? "ended" : "already_ended");
+        return reorder(out);
+    }
+
+    /** Resultado gravado de um encerramento do proprio administrador (resposta perdida). Nao encerra nada. */
+    public Map<String, Object> endResult(String token, boolean human, String route, String operation) {
+        AdminRepository.Current c = auth.requireFull(token, human, route);
+        auth.requirePermission(token, c, READ, route);
+        auth.requirePermission(token, c, WRITE, route);
+        requireEnabled();
+        UUID op = uuid(operation, "admin_operacao_identificador");
+        JsonNode n = guarded(token, c, route, WRITE, () -> repo.licenseEndResult(auth.sessionHashOf(token), env(), op).orElseThrow(AdminLicensesService::ended));
+        if (!n.path("encontrado").asBoolean(false)) {
+            throw new ApiException(ApiError.NOT_FOUND, "admin_licenca_operacao_sem_encerramento", null);
+        }
+        Map<String, Object> out = endResultMap(n);
+        out.put("status", "already_ended");
+        return reorder(out);
+    }
+
+    private static Map<String, Object> endResultMap(JsonNode n) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("event", n.path("evento").asLong());
+        out.put("ticket", n.path("chamado").asString());
+        out.put("end", n.path("encerramento").asString());
+        out.put("operation", n.path("operacao").asString());
+        out.put("organizationId", n.path("organizacao").asString());
+        out.put("organizationName", n.path("organizacaoNome").asString());
+        out.put("licenseId", n.path("licenca").asString());
+        out.put("licenseNumber", n.path("numero").asLong());
+        out.put("endedAt", AdminUsersService.instant(n.path("encerradaEm")));
+        out.put("automation", automation(n.path("automacao")));
+        out.put("environment", n.path("ambiente").asString());
+        out.put("registeredAt", AdminUsersService.instant(n.path("registradoEm")));
+        return out;
+    }
+
+    /** A automacao do vinculo (id, nome e, quando conhecida, situacao) ou nulo. */
+    private static Map<String, Object> automation(JsonNode a) {
+        if (a == null || a.isNull() || a.isMissingNode()) {
+            return null;
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", a.path("id").asString());
+        m.put("name", a.path("nome").asString());
+        if (a.has("situacao")) {
+            m.put("status", switch (a.path("situacao").asInt()) {
+                case 1 -> "active";
+                case 2 -> "suspended";
+                case 3 -> "archived";
+                default -> "unknown";
+            });
+        }
+        return m;
     }
 
     /** A concessao. Sempre gesto humano (renova a atividade). */

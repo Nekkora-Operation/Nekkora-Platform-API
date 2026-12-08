@@ -33,7 +33,10 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code nekkora.admin.licencas} LIGADA. Confere: 1 e N licencas numa transacao, cada uma ligada a operacao; validade calculada no
  * banco; limites (1-20, 1-12, justificativa); permissoes (leitura e escrita), confirmacao recente; elegibilidade (suspensa,
  * encerrada, bloqueada recusadas; aguardando ativacao e modelo anterior aceitas, sem ativar nada); repeticao, conflito,
- * concorrencia e resposta perdida; falha forcada no meio sem nada parcial; auditoria; nada sensivel no log. Dados sinteticos.
+ * concorrencia e resposta perdida; falha forcada no meio sem nada parcial; auditoria; nada sensivel no log. Ajuste de 08/12: o
+ * resumo (validas, em uso, disponiveis, vencidas, encerradas, futuras) e o ENCERRAMENTO de uma licenca livre ou vinculada (nada
+ * apagado, vinculo encerrado, auditoria), recusas (permissao, confirmacao, ja encerrada, outra organizacao), repeticao, conflito,
+ * concorrencia e repeticao depois de uma falha. Dados sinteticos.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class AdminLicensesIT extends AdminTestSupport {
@@ -114,6 +117,61 @@ class AdminLicensesIT extends AdminTestSupport {
                 st.execute(s);
             }
         }
+    }
+
+    private static final String JUST_FIM = "Cliente sintetico pediu para encerrar a licenca pelo suporte";
+
+    private static Res encerrar(App a, UUID org, String licenca, String op, String justificativa) {
+        String body = "{\"reason\":" + (justificativa == null ? "null" : "\"" + justificativa + "\"") + "}";
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + a.basePort
+                + AdminController.LICENSE_END.replace("{id}", org.toString()).replace("{license}", licenca)))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        if (op != null) {
+            b.header(AdminController.OPERATION_HEADER, op);
+        }
+        return a.send(b);
+    }
+
+    private static Res encerrar(App a, UUID org, String licenca, String op) {
+        return encerrar(a, org, licenca, op, JUST_FIM);
+    }
+
+    /** Ids das licencas concedidas, pelo numero. */
+    private static List<String> idsDe(Res concessao) {
+        List<String> ids = new ArrayList<>();
+        body(concessao).get("licenses").forEach(l -> ids.add(l.get("id").asString()));
+        return ids;
+    }
+
+    /** Fixture declarada (superusuario): ambiente, automacao ativa e o vinculo da licenca a ela, como o administrador da organizacao faria. */
+    private static UUID vincular(Org o, String licenca, String nome) {
+        UUID w = UUID.randomUUID();
+        UUID aut = UUID.randomUUID();
+        exec("INSERT INTO workspaces (workspace_id, organization_id, client_id, name, status) VALUES (?, ?, NULL, ?, 1)", w, o.id(), "Ambiente " + w);
+        exec("INSERT INTO automations (automation_id, organization_id, workspace_id, name, description, status, created_by_membership_id)"
+                + " VALUES (?, ?, ?, ?, NULL, 1, ?)", aut, o.id(), w, nome, o.adminMembership());
+        exec("INSERT INTO organization_license_assignments (organization_id, license_id, workspace_id, automation_id, assigned_by_membership_id)"
+                + " VALUES (?, ?::uuid, ?, ?, ?)", o.id(), licenca, w, aut, o.adminMembership());
+        return aut;
+    }
+
+    private static JsonNode lista(App a, UUID org) {
+        Res l = a.get(AdminController.LICENSE_LIST.replace("{id}", org.toString()));
+        assertThat(l.status()).as(l.body()).isEqualTo(200);
+        return body(l);
+    }
+
+    private static List<Long> resumo(JsonNode lista) {
+        JsonNode s = lista.get("summary");
+        List<Long> r = new ArrayList<>();
+        for (String f : List.of("valid", "inUse", "available", "scheduled", "expired", "ended", "total")) {
+            r.add(s.get(f).asLong());
+        }
+        return r;
+    }
+
+    private static long encerradas(UUID org) {
+        return count("SELECT count(*) FROM organization_licenses WHERE organization_id = ? AND ended_at IS NOT NULL", org);
     }
 
     // ------------------------------------------------------------------ fluxo
@@ -462,5 +520,269 @@ class AdminLicensesIT extends AdminTestSupport {
             }
         }
         assertThat(concessoes(outra.id())).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ resumo e encerramento (ajuste de 08/12)
+
+    @Test
+    void encerraLicencaLivreEVinculadaSemApagarNadaComAutomacaoAfetadaEAuditoria(CapturedOutput out) {
+        Org o = newOrganization();
+        Active adm = newActiveAdmin(RW);
+        App a = login(adm);
+        Res c = conceder(a, o.id(), UUID.randomUUID().toString(), 3, 1);
+        assertThat(c.status()).as(c.body()).isEqualTo(200);
+        List<String> ids = idsDe(c);
+        UUID aut = vincular(o, ids.get(1), "Conciliacao sintetica");
+
+        // resumo: 3 validas, 1 em uso (vinculada), 2 disponiveis; a vinculada mostra a automacao
+        JsonNode l0 = lista(a, o.id());
+        assertThat(resumo(l0)).containsExactly(3L, 1L, 2L, 0L, 0L, 0L, 3L);
+        assertThat(l0.get("items").get(1).get("automation").get("name").asString()).isEqualTo("Conciliacao sintetica");
+        assertThat(l0.get("items").get(1).get("automation").get("id").asString()).isEqualTo(aut.toString());
+        assertThat(l0.get("items").get(1).get("automation").get("status").asString()).isEqualTo("active");
+        assertThat(l0.get("items").get(0).get("automation").isNull()).isTrue();
+
+        // licenca LIVRE
+        String op1 = UUID.randomUUID().toString();
+        Res e1 = encerrar(a, o.id(), ids.get(0), op1);
+        assertThat(e1.status()).as(e1.body()).isEqualTo(200);
+        JsonNode b1 = body(e1);
+        assertThat(b1.get("status").asString()).isEqualTo("ended");
+        assertThat(b1.get("licenseId").asString()).isEqualTo(ids.get(0));
+        assertThat(b1.get("licenseNumber").asLong()).isEqualTo(1);
+        assertThat(b1.get("organizationId").asString()).isEqualTo(o.id().toString());
+        assertThat(b1.get("organizationName").asString()).isEqualTo("Org teste");
+        assertThat(b1.get("automation").isNull()).isTrue();
+        assertThat(b1.get("environment").asString()).isEqualTo("desenvolvimento");
+        String t1 = b1.get("ticket").asString();
+        assertThat(t1).matches("SUP-[0-9]+");
+        assertThat(value("SELECT (ended_at IS NOT NULL)::text FROM organization_licenses WHERE license_id = ?::uuid", ids.get(0))).isEqualTo("true");
+        assertThat(value("SELECT admin_id || '|' || environment || '|' || ticket || '|' || justification || '|' || (automation_id IS NULL)"
+                + " FROM license_admin_ends WHERE operation_id = ?::uuid", op1)).isEqualTo(adm.id() + "|desenvolvimento|" + t1 + "|" + JUST_FIM + "|true");
+        assertThat(count("SELECT count(*) FROM organization_license_acts a JOIN license_admin_ends e ON e.end_id = a.admin_end_id"
+                + " WHERE a.license_id = ?::uuid AND a.act = 3 AND a.operator_user_id IS NULL AND a.from_automation_id IS NULL AND a.justification = ?",
+                ids.get(0), JUST_FIM)).isEqualTo(1);
+        assertThat(value("SELECT environment || '|' || source || '|' || ticket || '|' || reason || '|' || (detail ->> 'organizacao') || '|'"
+                + " || (detail ->> 'operacao') || '|' || (detail ->> 'licenca') || '|' || (detail ->> 'numero') || '|' || (detail -> 'automacao')"
+                + " FROM admin_events WHERE admin_id = ? AND event_type = 'licenca_encerrada'", adm.id()))
+                .isEqualTo("desenvolvimento|api|" + t1 + "|" + JUST_FIM + "|" + o.id() + "|" + op1 + "|" + ids.get(0) + "|1|null");
+
+        // licenca VINCULADA: o vinculo e encerrado junto (motivo 2), a automacao vem no resultado e na auditoria
+        String op2 = UUID.randomUUID().toString();
+        Res e2 = encerrar(a, o.id(), ids.get(1), op2);
+        assertThat(e2.status()).as(e2.body()).isEqualTo(200);
+        JsonNode b2 = body(e2);
+        assertThat(b2.get("automation").get("id").asString()).isEqualTo(aut.toString());
+        assertThat(b2.get("automation").get("name").asString()).isEqualTo("Conciliacao sintetica");
+        assertThat(numero(b2.get("ticket").asString())).isEqualTo(numero(t1) + 1);
+        assertThat(value("SELECT (released_at IS NOT NULL) || '|' || release_reason FROM organization_license_assignments WHERE license_id = ?::uuid",
+                ids.get(1))).isEqualTo("true|2");
+        assertThat(value("SELECT from_automation_id::text FROM organization_license_acts WHERE license_id = ?::uuid AND act = 3", ids.get(1)))
+                .isEqualTo(aut.toString());
+        assertThat(value("SELECT detail ->> 'automacao' FROM admin_events WHERE event_type = 'licenca_encerrada' AND detail ->> 'operacao' = ?", op2))
+                .isEqualTo(aut.toString());
+
+        // NADA apagado: licencas, periodos, o vinculo (encerrado) e a trilha ficam
+        assertThat(licencas(o.id())).isEqualTo(3);
+        assertThat(count("SELECT count(*) FROM organization_license_periods WHERE organization_id = ?", o.id())).isEqualTo(3);
+        assertThat(count("SELECT count(*) FROM organization_license_assignments WHERE organization_id = ?", o.id())).isEqualTo(1);
+        assertThat(value("SELECT string_agg(act::text, ',' ORDER BY act) FROM organization_license_acts WHERE organization_id = ?", o.id()))
+                .isEqualTo("1,1,1,3,3");
+        assertThat(value("SELECT automation_id::text FROM license_admin_ends WHERE operation_id = ?::uuid", op2)).isEqualTo(aut.toString());
+
+        // a lista: 1 valida e disponivel, 2 encerradas, com o chamado do encerramento; a automacao nao aparece mais na encerrada
+        JsonNode l1 = lista(a, o.id());
+        assertThat(resumo(l1)).containsExactly(1L, 0L, 1L, 0L, 0L, 2L, 3L);
+        JsonNode i0 = l1.get("items").get(0);
+        assertThat(i0.get("status").asString()).isEqualTo("ended");
+        assertThat(i0.get("endTicket").asString()).isEqualTo(t1);
+        assertThat(i0.get("endedAt").isNull()).isFalse();
+        assertThat(l1.get("items").get(1).get("automation").isNull()).isTrue();
+        assertThat(l1.get("items").get(2).get("endTicket").isNull()).isTrue();
+
+        // nada sensivel no log
+        assertThat(out.getAll()).doesNotContain("SUP-").doesNotContain("encerrar a licenca pelo suporte");
+    }
+
+    @Test
+    void resumoSeparaVencidasFuturasEEncerradasDasValidas() {
+        Org o = newOrganization();
+        App a = login(newActiveAdmin(RW));
+        List<String> ids = idsDe(conceder(a, o.id(), UUID.randomUUID().toString(), 4, 1));
+        // fixture declarada: uma licenca vencida (vinculada, a espera de renovacao), uma futura e uma encerrada
+        exec("INSERT INTO organization_licenses (organization_id, license_number) VALUES (?, 1)", o.id());
+        String vencida = value("SELECT license_id::text FROM organization_licenses WHERE organization_id = ? AND license_number = 5", o.id());
+        exec("INSERT INTO organization_license_periods (organization_id, license_id, period_number, kind, starts_at, ends_at)"
+                + " VALUES (?, ?::uuid, 1, 1, now() - interval '2 days', now() + interval '1 second')", o.id(), vencida);
+        vincular(o, vencida, "Automacao vencida");
+        exec("INSERT INTO organization_licenses (organization_id, license_number) VALUES (?, 1)", o.id());
+        String futura = value("SELECT license_id::text FROM organization_licenses WHERE organization_id = ? AND license_number = 6", o.id());
+        exec("INSERT INTO organization_license_periods (organization_id, license_id, period_number, kind, starts_at, ends_at)"
+                + " VALUES (?, ?::uuid, 1, 1, now() + interval '2 days', now() + interval '30 days')", o.id(), futura);
+        assertThat(encerrar(a, o.id(), ids.get(3), UUID.randomUUID().toString()).status()).isEqualTo(200);
+        exec("SELECT pg_sleep(1.2)");
+        vincular(o, ids.get(0), "Automacao em uso");
+        JsonNode l = lista(a, o.id());
+        // validas 3 (1 em uso, 2 disponiveis), futura 1, vencida 1, encerrada 1, total 6
+        assertThat(resumo(l)).containsExactly(3L, 1L, 2L, 1L, 1L, 1L, 6L);
+        assertThat(l.get("summary").get("expiredAssigned").asLong()).isEqualTo(1);
+        assertThat(l.get("items").get(4).get("status").asString()).isEqualTo("expired");
+        assertThat(l.get("items").get(5).get("status").asString()).isEqualTo("scheduled");
+        // a vencida pode ser encerrada (o vinculo que esperava renovacao e encerrado junto); a futura tambem
+        assertThat(body(encerrar(a, o.id(), vencida, UUID.randomUUID().toString())).get("automation").get("name").asString()).isEqualTo("Automacao vencida");
+        assertThat(encerrar(a, o.id(), futura, UUID.randomUUID().toString()).status()).isEqualTo(200);
+        assertThat(resumo(lista(a, o.id()))).containsExactly(3L, 1L, 2L, 0L, 0L, 3L, 6L);
+    }
+
+    @Test
+    void encerramentoRecusadoPorPermissaoConfirmacaoJaEncerradaOuOutraOrganizacaoSemGastarChamado() {
+        Org o = newOrganization();
+        Org outra = newOrganization();
+        Active adm = newActiveAdmin(RW);
+        App a = login(adm);
+        List<String> ids = idsDe(conceder(a, o.id(), UUID.randomUUID().toString(), 3, 1));
+        String ultimoChamado = value("SELECT max(ticket) FROM license_admin_grants WHERE organization_id = ?", o.id());
+
+        // so leitura de licencas: ve, nao encerra; so consulta de usuarios: nem ve as licencas
+        App leitura = login(newActiveAdmin(List.of("admin.licenses.read")));
+        assertThat(lista(leitura, o.id()).get("total").asLong()).isEqualTo(3);
+        assertThat(encerrar(leitura, o.id(), ids.get(0), UUID.randomUUID().toString())).isEqualTo(new Res(403, PERMISSION));
+        App usuarios = login(newActiveAdmin(List.of("admin.users.read")));
+        assertThat(usuarios.get(AdminController.LICENSE_LIST.replace("{id}", o.id().toString()))).isEqualTo(new Res(403, PERMISSION));
+        assertThat(encerrar(usuarios, o.id(), ids.get(0), UUID.randomUUID().toString())).isEqualTo(new Res(403, PERMISSION));
+        // so escrita (sem leitura): recusado
+        App soEscrita = login(newActiveAdmin(List.of("admin.licenses.write")));
+        assertThat(encerrar(soEscrita, o.id(), ids.get(0), UUID.randomUUID().toString())).isEqualTo(new Res(403, PERMISSION));
+
+        // sem confirmacao recente
+        expirarConfirmacao(adm.id());
+        assertThat(encerrar(a, o.id(), ids.get(0), UUID.randomUUID().toString())).isEqualTo(new Res(403, STEP_UP));
+        renovarConfirmacao(adm.id());
+        // parametros: justificativa curta, sem operacao, identificadores invalidos
+        assertThat(encerrar(a, o.id(), ids.get(0), UUID.randomUUID().toString(), "curta").status()).isEqualTo(400);
+        assertThat(encerrar(a, o.id(), ids.get(0), null).status()).isEqualTo(400);
+        assertThat(encerrar(a, o.id(), "nao-e-uuid", UUID.randomUUID().toString()).status()).isEqualTo(400);
+        // licenca de OUTRA organizacao e licenca inexistente: 404
+        assertThat(encerrar(a, outra.id(), ids.get(0), UUID.randomUUID().toString()).status()).isEqualTo(404);
+        assertThat(encerrar(a, o.id(), UUID.randomUUID().toString(), UUID.randomUUID().toString()).status()).isEqualTo(404);
+        assertThat(encerradas(o.id())).isZero();
+        assertThat(count("SELECT count(*) FROM license_admin_ends WHERE organization_id = ?", o.id())).isZero();
+        assertThat(count("SELECT count(*) FROM admin_events WHERE event_type = 'licenca_encerrada' AND detail ->> 'organizacao' = ?", o.id().toString())).isZero();
+
+        // encerrada; um pedido NOVO para a mesma licenca: 409, sem gastar numero
+        Res e = encerrar(a, o.id(), ids.get(0), UUID.randomUUID().toString());
+        assertThat(e.status()).as(e.body()).isEqualTo(200);
+        long t = numero(body(e).get("ticket").asString());
+        assertThat(t).isGreaterThan(numero(ultimoChamado));
+        String ja = "{\"error\":\"conflict\",\"reason\":\"admin_license_already_ended\"}";
+        assertThat(encerrar(a, o.id(), ids.get(0), UUID.randomUUID().toString())).isEqualTo(new Res(409, ja));
+        // encerrada por outro caminho (a funcao de dominio, como o operador faria): tambem 409
+        try (Connection c = DB.connectAsSuperuser(); Statement st = c.createStatement()) {
+            st.execute("SET ROLE nekkora_admin_owner");
+            st.execute("SELECT public.license_admin_end('" + adm.id() + "', gen_random_uuid(), 'desenvolvimento', gen_random_uuid(), '" + o.id()
+                    + "', '" + ids.get(1) + "', 'Encerramento sintetico por outro caminho', 'SUP-999998')");
+        } catch (SQLException ex) {
+            throw new IllegalStateException(ex);
+        }
+        assertThat(encerrar(a, o.id(), ids.get(1), UUID.randomUUID().toString())).isEqualTo(new Res(409, ja));
+        // o proximo encerramento usa o numero seguinte: as recusas nao gastaram numero
+        Res e3 = encerrar(a, o.id(), ids.get(2), UUID.randomUUID().toString());
+        assertThat(numero(body(e3).get("ticket").asString())).isEqualTo(t + 1);
+    }
+
+    @Test
+    void repeticaoDepoisDeFalhaDeComunicacaoNaoEncerraDeNovoEOutrosDadosConflitam() throws Exception {
+        Org o = newOrganization();
+        Active adm = newActiveAdmin(RW);
+        App a = login(adm);
+        List<String> ids = idsDe(conceder(a, o.id(), UUID.randomUUID().toString(), 4, 1));
+        UUID aut = vincular(o, ids.get(0), "Automacao sintetica");
+        String op = UUID.randomUUID().toString();
+        JsonNode b1 = body(encerrar(a, o.id(), ids.get(0), op));
+        assertThat(b1.get("status").asString()).isEqualTo("ended");
+
+        // a resposta "se perdeu": o aplicativo repete a MESMA operacao (mesmo com a confirmacao vencida): o resultado gravado
+        expirarConfirmacao(adm.id());
+        Res r2 = encerrar(a, o.id(), ids.get(0), op);
+        assertThat(r2.status()).as(r2.body()).isEqualTo(200);
+        JsonNode b2 = body(r2);
+        assertThat(b2.get("status").asString()).isEqualTo("already_ended");
+        for (String f : List.of("ticket", "end", "event", "endedAt", "automation", "licenseNumber")) {
+            assertThat(b2.get(f)).as(f).isEqualTo(b1.get(f));
+        }
+        renovarConfirmacao(adm.id());
+        // a consulta do resultado: o mesmo, sem encerrar nada
+        Res g = a.get(AdminController.LICENSE_END_RESULT.replace("{operation}", op));
+        assertThat(g.status()).as(g.body()).isEqualTo(200);
+        assertThat(body(g).get("status").asString()).isEqualTo("already_ended");
+        assertThat(body(g).get("automation").get("id").asString()).isEqualTo(aut.toString());
+        assertThat(a.get(AdminController.LICENSE_END_RESULT.replace("{operation}", UUID.randomUUID().toString())).status()).isEqualTo(404);
+        assertThat(login(newActiveAdmin(RW)).get(AdminController.LICENSE_END_RESULT.replace("{operation}", op)).status()).isEqualTo(404);
+        // a mesma operacao com outros dados: 409, nada feito
+        String conflito = "{\"error\":\"conflict\",\"reason\":\"admin_license_operation_conflict\"}";
+        assertThat(encerrar(a, o.id(), ids.get(1), op)).isEqualTo(new Res(409, conflito));
+        assertThat(encerrar(a, o.id(), ids.get(0), op, JUST_FIM + " (outra)")).isEqualTo(new Res(409, conflito));
+        assertThat(encerradas(o.id())).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM admin_events WHERE event_type = 'licenca_encerrada' AND detail ->> 'organizacao' = ?", o.id().toString()))
+                .isEqualTo(1);
+
+        // falha no meio da gravacao (gatilho TEMPORARIO so desta organizacao): nada muda; a MESMA operacao conclui depois
+        UUID aut2 = vincular(o, ids.get(1), "Automacao da falha");
+        String op2 = UUID.randomUUID().toString();
+        String fn = "teste_falha_fim_" + o.id().toString().replace("-", "");
+        superuser("CREATE FUNCTION public." + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'falha forcada do teste'; END $$",
+                "CREATE TRIGGER " + fn + " BEFORE INSERT ON public.license_admin_ends FOR EACH ROW WHEN (NEW.organization_id = '" + o.id()
+                        + "') EXECUTE FUNCTION public." + fn + "()");
+        try {
+            assertThat(encerrar(a, o.id(), ids.get(1), op2).status()).isEqualTo(500);
+            assertThat(value("SELECT (ended_at IS NULL)::text FROM organization_licenses WHERE license_id = ?::uuid", ids.get(1))).isEqualTo("true");
+            assertThat(value("SELECT (released_at IS NULL)::text FROM organization_license_assignments WHERE license_id = ?::uuid", ids.get(1)))
+                    .isEqualTo("true");
+            assertThat(a.get(AdminController.LICENSE_END_RESULT.replace("{operation}", op2)).status()).as("sem resultado gravado").isEqualTo(404);
+        } finally {
+            superuser("DROP TRIGGER " + fn + " ON public.license_admin_ends", "DROP FUNCTION public." + fn + "()");
+        }
+        JsonNode b3 = body(encerrar(a, o.id(), ids.get(1), op2));
+        assertThat(b3.get("status").asString()).isEqualTo("ended");
+        assertThat(b3.get("automation").get("id").asString()).isEqualTo(aut2.toString());
+
+        // clique duplo / concorrencia com a mesma operacao: um encerramento so
+        String op3 = UUID.randomUUID().toString();
+        int n = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Res>> fs = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            fs.add(pool.submit(() -> {
+                start.await();
+                return encerrar(a, o.id(), ids.get(2), op3);
+            }));
+        }
+        start.countDown();
+        int novos = 0;
+        Set<String> fins = new HashSet<>();
+        for (Future<Res> f : fs) {
+            Res r = f.get(60, TimeUnit.SECONDS);
+            assertThat(r.status()).as(r.body()).isEqualTo(200);
+            fins.add(body(r).get("end").asString());
+            if ("ended".equals(body(r).get("status").asString())) {
+                novos++;
+            }
+        }
+        pool.shutdownNow();
+        assertThat(novos).isEqualTo(1);
+        assertThat(fins).hasSize(1);
+        assertThat(encerradas(o.id())).isEqualTo(3);
+        assertThat(count("SELECT count(*) FROM license_admin_ends WHERE organization_id = ?", o.id())).isEqualTo(3);
+        // a tabela de encerramentos e so de inclusao
+        for (String sql : List.of("UPDATE license_admin_ends SET justification = 'Outra justificativa qualquer' WHERE operation_id = '" + op + "'",
+                "DELETE FROM license_admin_ends WHERE operation_id = '" + op + "'")) {
+            try {
+                superuser(sql);
+                throw new AssertionError("deveria recusar: " + sql);
+            } catch (SQLException e) {
+                assertThat(e.getSQLState()).isNotNull();
+            }
+        }
     }
 }

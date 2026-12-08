@@ -61,9 +61,15 @@ public class AdminController {
     public static final String LICENSE_LIST = PREFIX + "/license-organizations/{id}/licenses";
     public static final String LICENSE_GRANT = PREFIX + "/license-organizations/{id}/license-grants";
     public static final String LICENSE_GRANT_RESULT = PREFIX + "/license-grants/{operation}";
+    public static final String LICENSE_END = PREFIX + "/license-organizations/{id}/licenses/{license}/end";
+    public static final String LICENSE_END_RESULT = PREFIX + "/license-ends/{operation}";
 
     /** Quantidade (1 a 20), validade em meses (1 a 12) e justificativa (10 a 500). O chamado e sempre gerado pela API. */
     public record LicenseGrantRequest(Integer quantity, Integer months, String reason) {
+    }
+
+    /** Justificativa do encerramento (10 a 500). O chamado e sempre gerado pela API. */
+    public record LicenseEndRequest(String reason) {
     }
 
     /** Busca de organizacoes para a concessao: o termo vai no corpo (nunca na URL). */
@@ -302,6 +308,24 @@ public class AdminController {
     public ResponseEntity<Map<String, Object>> licenseGrantResult(@PathVariable("operation") String operation, HttpServletRequest req) {
         open();
         return noStore(licenses.grantResult(bearer(req), human(req), LICENSE_GRANT_RESULT, operation));
+    }
+
+    /**
+     * Encerramento de UMA licenca (admin.licenses.read + admin.licenses.write, confirmacao recente, justificativa; chamado gerado). Nada e
+     * apagado. Cabecalho de operacao obrigatorio: repetir a mesma operacao nao encerra de novo.
+     */
+    @PostMapping(LICENSE_END)
+    public ResponseEntity<Map<String, Object>> licenseEnd(@PathVariable("id") String id, @PathVariable("license") String license,
+                                                          @RequestBody(required = false) LicenseEndRequest b, HttpServletRequest req) {
+        open();
+        return noStore(licenses.end(bearer(req), LICENSE_END, id, license, req.getHeader(OPERATION_HEADER), b == null ? null : b.reason()));
+    }
+
+    /** Resultado de um encerramento do proprio administrador (resposta perdida); nao encerra nada. */
+    @GetMapping(LICENSE_END_RESULT)
+    public ResponseEntity<Map<String, Object>> licenseEndResult(@PathVariable("operation") String operation, HttpServletRequest req) {
+        open();
+        return noStore(licenses.endResult(bearer(req), human(req), LICENSE_END_RESULT, operation));
     }
 
     // ------------------------------------------------------------------
