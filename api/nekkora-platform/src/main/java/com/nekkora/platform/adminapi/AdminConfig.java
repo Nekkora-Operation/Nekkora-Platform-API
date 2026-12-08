@@ -65,6 +65,13 @@ public class AdminConfig {
         return new AdminRecoveryService(auth, new AdminUsersRepository(tx), mail, p.session().passwordRecovery(), enabled);
     }
 
+    /** ADMIN-004: concessao manual de licencas, chave PROPRIA ({@code NEKKORA_ADMIN_LICENCAS}), desligada por padrao. */
+    @Bean
+    AdminLicensesService adminLicensesService(AdminAuthService auth, IdentityTransactions tx,
+                                              @Value("${nekkora.admin.licencas.enabled:false}") boolean enabled) {
+        return new AdminLicensesService(auth, new AdminUsersRepository(tx), enabled);
+    }
+
     @Bean
     @Order(1)
     SecurityFilterChain adminSecurityFilterChain(HttpSecurity http) throws Exception {
