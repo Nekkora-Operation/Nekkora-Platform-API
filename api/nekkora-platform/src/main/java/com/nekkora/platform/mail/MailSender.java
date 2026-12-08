@@ -12,7 +12,10 @@ import java.util.UUID;
 public interface MailSender {
 
     enum Kind {
-        PASSWORD_RECOVERY, NOTICE_RECOVERY_CODE_USED, NOTICE_MFA_RESET, NOTICE_PASSWORD_CHANGED,
+        PASSWORD_RECOVERY,
+        /** Recuperacao de senha da identidade INICIADA PELO SUPORTE (ADMIN-003): link de uso unico ao e-mail verificado. */
+        PASSWORD_RECOVERY_SUPPORT,
+        NOTICE_RECOVERY_CODE_USED, NOTICE_MFA_RESET, NOTICE_PASSWORD_CHANGED,
         /** Reset administrativo de MFA de OUTRO ORG_ADMIN: aviso aos demais administradores (contrato MFA emergencial, 9). */
         NOTICE_MFA_RESET_ADMIN_TARGET,
         /** Recuperacao emergencial pre-aprovada: ao titular (CONFIRMAR e CONTESTAR). */

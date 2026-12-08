@@ -54,6 +54,18 @@ public class AdminConfig {
     }
 
     @Bean
+    AdminUsersService adminUsersService(AdminAuthService auth, IdentityTransactions tx) {
+        return new AdminUsersService(auth, new AdminUsersRepository(tx));
+    }
+
+    /** ADMIN-003 (D9): chave PROPRIA, desligada por padrao; o link vale o mesmo prazo da recuperacao publica (30 min). */
+    @Bean
+    AdminRecoveryService adminRecoveryService(AdminAuthService auth, IdentityTransactions tx, com.nekkora.platform.mail.MailIntents mail,
+                                              PlatformProperties p, @Value("${nekkora.admin.recuperacao-senha.enabled:false}") boolean enabled) {
+        return new AdminRecoveryService(auth, new AdminUsersRepository(tx), mail, p.session().passwordRecovery(), enabled);
+    }
+
+    @Bean
     @Order(1)
     SecurityFilterChain adminSecurityFilterChain(HttpSecurity http) throws Exception {
         http.securityMatcher(ROUTES)

@@ -73,6 +73,11 @@ nekkora:
     environment: ${NEKKORA_ADMIN_AMBIENTE:}
     mfa-key-id: ${NEKKORA_ADMIN_MFA_CHAVE_ID:}
     mfa-keys: ${NEKKORA_ADMIN_MFA_CHAVES:}
+    # NEKKORA-ADMIN-003 (D9): recuperacao de senha de cliente INICIADA PELO SUPORTE. Chave PROPRIA, DESLIGADA por padrao, independente
+    # de nekkora.recuperacao-senha (o "esqueci a senha" publico): ligada, abre so a rota administrativa e a CONFIRMACAO do link; o
+    # pedido publico continua fechado se a chave publica estiver desligada
+    recuperacao-senha:
+      enabled: ${NEKKORA_ADMIN_RECUPERACAO_SENHA:false}
   emergency-notices:
     enabled: ${NEKKORA_AVISOS_EMERGENCIA:false}
   # cadastro web da identidade (Missao 1, DC-17.7): DESLIGADO por padrao; desligado, as rotas de cadastro respondem 404
