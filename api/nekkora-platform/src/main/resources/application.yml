@@ -78,6 +78,10 @@ nekkora:
     # pedido publico continua fechado se a chave publica estiver desligada
     recuperacao-senha:
       enabled: ${NEKKORA_ADMIN_RECUPERACAO_SENHA:false}
+    # NEKKORA-ADMIN-004: concessao MANUAL de licencas pelo suporte (sem cobranca). Chave PROPRIA, DESLIGADA por padrao: desligada,
+    # as rotas de licencas respondem 409 admin_licenses_disabled depois da permissao
+    licencas:
+      enabled: ${NEKKORA_ADMIN_LICENCAS:false}
   emergency-notices:
     enabled: ${NEKKORA_AVISOS_EMERGENCIA:false}
   # cadastro web da identidade (Missao 1, DC-17.7): DESLIGADO por padrao; desligado, as rotas de cadastro respondem 404

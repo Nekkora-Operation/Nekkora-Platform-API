@@ -34,6 +34,7 @@ tags:
   - name: Autenticacao
   - name: Sessao
   - name: Usuarios
+  - name: Licencas
 
 paths:
   /api/admin/v1/instance:
@@ -544,6 +545,212 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/admin/v1/license-organizations/search:
+    post:
+      tags: [Licencas]
+      operationId: adminLicenseOrganizations
+      summary: Organizacoes para a concessao manual de licencas (admin.licenses.read)
+      description: >
+        NEKKORA-ADMIN-004. Parte do nome ou identificador exato; ate 50, por nome. Mostra situacao, bloqueio Nekkora, modelo de
+        licenciamento (legacy = modelo anterior, licensed = por licenca, como na Platform) e os totais de licencas. Chave propria
+        nekkora.admin.licencas, desligada por padrao (409 admin_licenses_disabled). O termo vai no corpo, nunca na URL.
+      parameters:
+        - $ref: '#/components/parameters/Human'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                query: { type: string, maxLength: 100, description: 'parte do nome ou identificador exato; vazio = as primeiras 50 por nome' }
+      responses:
+        '200':
+          description: Organizacoes encontradas
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/LicenseOrganization'
+                        - type: object
+                          required: [activeLicenses, totalLicenses]
+                          properties:
+                            activeLicenses: { type: integer, description: 'licencas com periodo vigente agora' }
+                            totalLicenses: { type: integer }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: admin_licenses_disabled (chave desligada)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/v1/license-organizations/{id}/licenses:
+    get:
+      tags: [Licencas]
+      operationId: adminLicenseList
+      summary: Licencas de uma organizacao (admin.licenses.read)
+      description: >
+        Ate 500, pelo numero, com a mesma regra de situacao da Platform: ended (encerrada), active (periodo vigente agora), scheduled
+        (so periodo futuro), expired (vencida). assigned = vinculada a uma automacao. grantOperation e ticket: a operacao
+        administrativa que criou a licenca (nulos quando concedida pelo operador da Platform).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: Licencas da organizacao
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [organization, items, total, truncated, asOf]
+                properties:
+                  organization: { $ref: '#/components/schemas/LicenseOrganization' }
+                  total: { type: integer }
+                  truncated: { type: boolean }
+                  asOf: { type: string, format: date-time }
+                  items:
+                    type: array
+                    maxItems: 500
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, number, status, startsAt, endsAt, assigned, grantOperation, ticket]
+                      properties:
+                        id: { type: string, format: uuid }
+                        number: { type: integer }
+                        status: { type: string, enum: [active, scheduled, expired, ended] }
+                        startsAt: { type: [string, 'null'], format: date-time }
+                        endsAt: { type: [string, 'null'], format: date-time }
+                        assigned: { type: boolean }
+                        grantOperation: { type: [string, 'null'], format: uuid }
+                        ticket: { type: [string, 'null'], pattern: '^SUP-[0-9]+$' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Organizacao inexistente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: admin_licenses_disabled (chave desligada)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/v1/license-organizations/{id}/license-grants:
+    post:
+      tags: [Licencas]
+      operationId: adminLicenseGrant
+      summary: Concede licencas manualmente (admin.licenses.read + admin.licenses.write, confirmacao recente)
+      description: >
+        NEKKORA-ADMIN-004 (decisoes D1-D5). Concessao MANUAL, sem cobranca, de 1 a 20 licencas do modelo atual: cada uma permite a
+        execucao e a monitoracao de UMA automacao depois de vinculada na Platform pelo administrador da organizacao (nada e vinculado
+        nem ativado aqui). Validade de 1 a 12 meses a partir da concessao, calculada pelo servidor no calendario de Brasilia (mesmo dia
+        e hora N meses depois; se o dia nao existir no mes final, o ultimo dia desse mes; fim exclusivo); a validade corre mesmo antes
+        da vinculacao. Recusa organizacao suspensa, encerrada ou bloqueada pela Nekkora; aceita a que aguarda ativacao (sem ativa-la)
+        e a do modelo anterior (as licencas ficam registradas e so passam a ser exigidas quando o modelo por licenca for ligado). O
+        chamado e SEMPRE gerado pela API (SUP-<n>, so quando a concessao e gravada). Atomica: todas as licencas ou nenhuma. Repetir a
+        mesma operacao com os mesmos dados devolve o resultado gravado (already_granted) sem conceder de novo; com outros dados, 409
+        admin_license_operation_conflict. Evento licencas_concedidas com administrador, sessao, ambiente, organizacao, quantidade,
+        meses, chamado, justificativa e operacao; cada licenca aponta para a operacao.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Nekkora-Admin-Operacao
+          in: header
+          required: true
+          description: 'UUID novo a cada concessao pedida pela pessoa; a repeticao da mesma requisicao usa o mesmo valor'
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [quantity, months, reason]
+              properties:
+                quantity: { type: integer, minimum: 1, maximum: 20 }
+                months: { type: integer, minimum: 1, maximum: 12 }
+                reason: { type: string, minLength: 10, maxLength: 500, description: 'justificativa' }
+      responses:
+        '200':
+          description: Concedidas agora (granted) ou ja concedidas por esta mesma operacao (already_granted)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LicenseGrant' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403':
+          description: 'Sem as permissoes (admin_permission_required) ou sem confirmacao recente (step_up_required). Nada foi feito'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Organizacao inexistente. Nada foi feito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: >
+            admin_licenses_disabled (chave desligada), admin_license_organization_suspended, admin_license_organization_closed,
+            admin_license_organization_held (bloqueio Nekkora), admin_license_operation_conflict (operacao ja usada com outros dados)
+            ou conflict sem motivo publicado (a organizacao mudou durante a gravacao). Nada foi concedido nem registrado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/v1/license-grants/{operation}:
+    get:
+      tags: [Licencas]
+      operationId: adminLicenseGrantResult
+      summary: Resultado de uma concessao do proprio administrador (resposta perdida); nao concede nada
+      parameters:
+        - name: operation
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: A concessao gravada por esta operacao (already_granted)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LicenseGrant' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Nenhuma concessao gravada por esta operacao do administrador (pode ser pedida de novo com a mesma operacao)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: admin_licenses_disabled (chave desligada)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
 components:
   securitySchemes:
     adminBearer:
@@ -623,6 +830,43 @@ components:
               roles:
                 type: array
                 items: { type: string, enum: [ORG_ADMIN, WORKSPACE_ADMIN, OPERATOR, VIEWER] }
+    LicenseOrganization:
+      type: object
+      required: [id, name, status, held, licenseModel]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, suspended, closed, unknown] }
+        held: { type: boolean, description: 'bloqueio Nekkora vigente' }
+        licenseModel: { type: string, enum: [legacy, licensed] }
+    LicenseGrant:
+      type: object
+      additionalProperties: false
+      required: [status, event, ticket, grant, operation, organizationId, organizationName, quantity, months, startsAt, endsAt,
+                 environment, registeredAt, licenses]
+      properties:
+        status: { type: string, enum: [granted, already_granted] }
+        event: { type: integer, description: 'numero do registro em admin_events' }
+        ticket: { type: string, pattern: '^SUP-[0-9]+$' }
+        grant: { type: string, format: uuid }
+        operation: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        organizationName: { type: string }
+        quantity: { type: integer, minimum: 1, maximum: 20 }
+        months: { type: integer, minimum: 1, maximum: 12 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time, description: 'exclusivo' }
+        environment: { $ref: '#/components/schemas/Environment' }
+        registeredAt: { type: string, format: date-time }
+        licenses:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, number]
+            properties:
+              id: { type: string, format: uuid }
+              number: { type: integer }
     Error:
       type: object
       required: [error]
@@ -631,7 +875,9 @@ components:
         reason:
           type: string
           enum: [admin_session_ended, admin_mfa_enrollment_required, admin_permission_required, step_up_required, admin_recovery_disabled,
-                 admin_recovery_email_unverified, admin_recovery_no_password, admin_recovery_account_inactive]
+                 admin_recovery_email_unverified, admin_recovery_no_password, admin_recovery_account_inactive,
+                 admin_licenses_disabled, admin_license_organization_suspended, admin_license_organization_closed,
+                 admin_license_organization_held, admin_license_operation_conflict]
   responses:
     Issued:
       description: Token emitido
