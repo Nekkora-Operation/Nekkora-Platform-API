@@ -51,7 +51,7 @@ class AdminContractTest {
                 published.add(verb + " " + e.getKey());
             }
         }
-        assertThat(mapped).hasSize(13).isEqualTo(published);
+        assertThat(mapped).hasSize(18).isEqualTo(published);
         // nenhuma rota cadastra administrador, convite ou permissao (so o procedimento operacional): segmentos DEPOIS do prefixo
         Set<String> proibidos = Set.of("admin", "admins", "administrators", "users", "provision", "provisioning", "signup", "register",
                 "invitation", "invitations", "invite", "permissions", "grants", "roles");
@@ -73,7 +73,9 @@ class AdminContractTest {
         java.util.List<String> codes = (java.util.List<String>) ((Map<String, Object>) props.get("error")).get("enum");
         for (com.nekkora.core.web.ApiError e : Set.of(com.nekkora.core.web.ApiError.ADMIN_SESSION_ENDED,
                 com.nekkora.core.web.ApiError.ADMIN_MFA_ENROLLMENT_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_PERMISSION_REQUIRED,
-                com.nekkora.core.web.ApiError.STEP_UP_REQUIRED)) {
+                com.nekkora.core.web.ApiError.STEP_UP_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_DISABLED,
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE,
+                com.nekkora.core.web.ApiError.ADMIN_RECOVERY_NO_PASSWORD)) {
             assertThat(codes).contains(e.code());
             assertThat(reasons).contains(e.reason());
         }

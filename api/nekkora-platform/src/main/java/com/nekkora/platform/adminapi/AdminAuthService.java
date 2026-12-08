@@ -312,6 +312,11 @@ public final class AdminAuthService {
     // ------------------------------------------------------------------
 
     /** Hash do token, so se ele for DESTE ambiente e DESTA instancia; senao 401 sem consultar o banco. */
+    /** Hash do token, so se ele for DESTE ambiente e DESTA instancia (consultas do {@link AdminUsersService}). */
+    String sessionHashOf(String token) {
+        return sessionHash(token);
+    }
+
     private String sessionHash(String token) {
         if (!AdminTokens.belongsHere(token, settings, instance())) {
             throw new ApiException(ApiError.ADMIN_SESSION_ENDED, "admin_token_de_outro_destino", null);

@@ -93,12 +93,16 @@ public class IdentityAuthController {
     private final PlatformProperties.Session cfg;
     private final boolean enabled;
     private final boolean recoveryEnabled;
+    /** ADMIN-003 (D9): recuperacao iniciada pelo suporte; abre SO a confirmacao do link, nunca o pedido publico. */
+    private final boolean supportRecoveryEnabled;
 
     public IdentityAuthController(IdentityLoginService logins, IdentityStepUpService stepUps, IdentityCredentialService credentials,
                                   IdentityPasswordRecoveryService recoveries, IdentityOptionalMfaService optionalMfa, PreAuthCsrf csrfPre,
                                   PlatformProperties.Session cfg,
                                   @Value("${nekkora.entrada-geral.enabled:false}") boolean enabled,
-                                  @Value("${nekkora.recuperacao-senha.enabled:false}") boolean recoveryEnabled) {
+                                  @Value("${nekkora.recuperacao-senha.enabled:false}") boolean recoveryEnabled,
+                                  @Value("${nekkora.admin.recuperacao-senha.enabled:false}") boolean supportRecoveryEnabled) {
+        this.supportRecoveryEnabled = supportRecoveryEnabled;
         this.logins = logins;
         this.stepUps = stepUps;
         this.credentials = credentials;
@@ -321,12 +325,22 @@ public class IdentityAuthController {
         return ResponseEntity.accepted().build();
     }
 
+    /**
+     * Confirmacao do link: abre com a chave publica OU com a do suporte (ADMIN-003, D9), sempre com a entrada geral. Com so a chave do
+     * suporte, o pedido publico continua 404; os links publicos emitidos antes do desligamento seguem valendo ate vencer (30 min).
+     */
+    private void requireConfirmEnabled() {
+        if (!enabled || !(recoveryEnabled || supportRecoveryEnabled)) {
+            throw new ApiException(ApiError.NOT_FOUND, "recuperacao_senha_desligada", null);
+        }
+    }
+
     /** Confirmacao da recuperacao: 204; nenhuma sessao criada. Qualquer recusa: 400. */
     @PostMapping(PASSWORD_RESET_CONFIRM)
     public ResponseEntity<Void> confirmPasswordReset(@RequestBody(required = false) RecoveryConfirmation body, HttpServletRequest req) {
         char[] next = body == null ? null : body.newPassword();
         try {
-            requireRecoveryEnabled();
+            requireConfirmEnabled();
             if (body == null || body.token() == null || next == null) {
                 throw ApiException.invalid("corpo");
             }
