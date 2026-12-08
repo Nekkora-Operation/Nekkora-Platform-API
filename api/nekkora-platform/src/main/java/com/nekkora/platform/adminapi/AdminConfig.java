@@ -54,6 +54,11 @@ public class AdminConfig {
     }
 
     @Bean
+    AdminUsersService adminUsersService(AdminAuthService auth, IdentityTransactions tx) {
+        return new AdminUsersService(auth, new AdminUsersRepository(tx));
+    }
+
+    @Bean
     @Order(1)
     SecurityFilterChain adminSecurityFilterChain(HttpSecurity http) throws Exception {
         http.securityMatcher(ROUTES)

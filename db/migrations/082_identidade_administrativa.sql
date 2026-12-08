@@ -1,7 +1,7 @@
 -- Nekkora Platform - IDENTIDADE ADMINISTRATIVA do aplicativo Nekkora Admin (NEKKORA-ADMIN-001, etapa E1, migration ADM-A).
 -- Proposta e decisoes da titular (05/12/2026): admin-001/PROPOSTA.md, secoes 3 a 6 e decisoes D3, D4, D5, D6, D10 e D12.
 --
--- CANDIDATA ate a aprovacao do PR. Depende da 081. NUMERO 082 (era o provisorio 086): renumerada em 06/12 pela PUBLICACAO-003,
+-- CANDIDATA ate a aprovacao do PR. Depende da 081. NUMERO 082 (era o provisorio 082): renumerada em 06/12 pela PUBLICACAO-003,
 -- conforme a decisao D10 (numeracao contigua na implantacao; a 082 nao existia na dev 4775c1a, cuja maior era a 081). So o numero
 -- e as citacoes mudaram; a logica e a mesma. A reserva 082-085 da proposta da CATALOGO-SALDO-001 (E2/E3, nao autorizadas)
 -- passa a valer a partir do proximo numero livre quando aquelas etapas forem abertas.
