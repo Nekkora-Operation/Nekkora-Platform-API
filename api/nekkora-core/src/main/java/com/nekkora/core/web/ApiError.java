@@ -293,6 +293,15 @@ public enum ApiError {
     REMOTE_RESULT_UNAVAILABLE(HttpStatus.CONFLICT, "conflict", "remote_result_unavailable"),
     /** Canal do Agent (contrato Platform-Agent 1.0, sec. 15): versao maior do contrato nao suportada. */
     UNSUPPORTED_CONTRACT(HttpStatus.BAD_REQUEST, "unsupported_contract"),
+    /**
+     * Nekkora Admin (NEKKORA-ADMIN-001): sessao administrativa ausente, encerrada, vencida (prazo ou 15 min sem atividade humana),
+     * de outro ambiente ou de outra instancia. O aplicativo limpa a tela e volta ao login. Codigo CONHECIDO com o motivo em "reason".
+     */
+    ADMIN_SESSION_ENDED(HttpStatus.UNAUTHORIZED, "unauthenticated", "admin_session_ended"),
+    /** Nekkora Admin: sessao de ativacao ou restrita de recuperacao; so o cadastro do fator e aceito (D5). Nada foi feito. */
+    ADMIN_MFA_ENROLLMENT_REQUIRED(HttpStatus.FORBIDDEN, "forbidden", "admin_mfa_enrollment_required"),
+    /** Nekkora Admin: o administrador nao tem a permissao da operacao (matriz D4, conferida pela API). Nada foi feito. */
+    ADMIN_PERMISSION_REQUIRED(HttpStatus.FORBIDDEN, "forbidden", "admin_permission_required"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "rate_limited"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error"),
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable");

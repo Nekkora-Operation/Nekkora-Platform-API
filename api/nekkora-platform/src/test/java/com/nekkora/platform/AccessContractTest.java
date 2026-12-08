@@ -130,9 +130,12 @@ class AccessContractTest {
                 com.nekkora.core.web.ApiError.REMOTE_LOG_CONFLICT, com.nekkora.core.web.ApiError.REMOTE_LOG_LIMIT,
                 // AMBIENTE-PYTHON-001: a resposta da resolucao e o relatorio do preparo sao so do canal da maquina
                 com.nekkora.core.web.ApiError.MANAGED_ENVIRONMENT_RESOLUTION_CLOSED, com.nekkora.core.web.ApiError.MANAGED_ENVIRONMENT_REPORT_CONFLICT);
+        // NEKKORA-ADMIN-001: motivos da API administrativa, publicados no contrato administrativo (nekkora-admin-v1.yaml, AdminContractTest)
+        Set<com.nekkora.core.web.ApiError> soDoAdministrativo = Set.of(com.nekkora.core.web.ApiError.ADMIN_SESSION_ENDED,
+                com.nekkora.core.web.ApiError.ADMIN_MFA_ENROLLMENT_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_PERMISSION_REQUIRED);
         for (com.nekkora.core.web.ApiError e : com.nekkora.core.web.ApiError.values()) {
             assertThat(codigos).as("codigo de erro publicado: " + e.code()).contains(e.code());
-            if (e.reason() != null && !soDaMaquina.contains(e)) {
+            if (e.reason() != null && !soDaMaquina.contains(e) && !soDoAdministrativo.contains(e)) {
                 assertThat(codigos).as("motivo de erro publicado: " + e.reason()).contains(e.reason());
             }
         }
