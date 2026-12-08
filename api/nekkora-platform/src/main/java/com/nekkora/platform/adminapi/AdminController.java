@@ -55,6 +55,10 @@ public class AdminController {
     public static final String HUMAN_HEADER = "Nekkora-Admin-Interacao";
     /** Identificador de UMA abertura de ficha feita pela pessoa (auditoria sem duplicar na repeticao da mesma requisicao). */
     public static final String OPERATION_HEADER = "Nekkora-Admin-Operacao";
+    public static final String USER_PASSWORD_RECOVERY = PREFIX + "/platform-users/{id}/password-recovery";
+
+    public record PasswordRecoveryRequest(String ticket, String reason) {
+    }
 
     public record ActivationRequest(String email, String activationCode) {
     }
@@ -80,10 +84,12 @@ public class AdminController {
 
     private final AdminAuthService service;
     private final AdminUsersService users;
+    private final AdminRecoveryService recoveries;
 
-    public AdminController(AdminAuthService service, AdminUsersService users) {
+    public AdminController(AdminAuthService service, AdminUsersService users, AdminRecoveryService recoveries) {
         this.service = service;
         this.users = users;
+        this.recoveries = recoveries;
     }
 
     private void open() {
@@ -234,6 +240,18 @@ public class AdminController {
     public ResponseEntity<Map<String, Object>> user(@PathVariable("id") String id, HttpServletRequest req) {
         open();
         return noStore(users.detail(bearer(req), human(req), USER, id, req.getHeader(OPERATION_HEADER)));
+    }
+
+    /**
+     * Recuperacao de senha iniciada pelo suporte (ADMIN-003): admin.access.password, confirmacao recente, chamado e justificativa;
+     * o link vai so ao e-mail verificado da pessoa. Cabecalho de operacao obrigatorio (repetir nao reenvia).
+     */
+    @PostMapping(USER_PASSWORD_RECOVERY)
+    public ResponseEntity<Map<String, Object>> passwordRecovery(@PathVariable("id") String id, @RequestBody(required = false) PasswordRecoveryRequest b,
+                                                                HttpServletRequest req) {
+        open();
+        return noStore(recoveries.startPasswordRecovery(bearer(req), USER_PASSWORD_RECOVERY, id, req.getHeader(OPERATION_HEADER),
+                b == null ? null : b.ticket(), b == null ? null : b.reason()));
     }
 
     // ------------------------------------------------------------------

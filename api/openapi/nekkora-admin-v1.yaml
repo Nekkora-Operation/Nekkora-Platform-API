@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Nekkora Admin API v1 (aplicativo administrativo interno)
-  version: 1.1.0-adm002
+  version: 1.2.0-adm003
   description: >
     API do aplicativo desktop Nekkora Admin (NEKKORA-ADMIN-001), servida pelo MESMO processo da Platform (nekkora-platform),
     sob /api/admin/v1, com cadeia de seguranca, identidade, sessoes, chaves de MFA e historico PROPRIOS (migration 082).
@@ -472,6 +472,78 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/admin/v1/platform-users/{id}/password-recovery:
+    post:
+      tags: [Usuarios]
+      operationId: adminPlatformUserPasswordRecovery
+      summary: Inicia a recuperacao de senha do cliente pelo canal verificado (admin.access.password, confirmacao recente)
+      description: >
+        NEKKORA-ADMIN-003 (decisao D9). Envia um link de uso unico (30 min) SO para o e-mail verificado da pessoa, lido no banco; o
+        administrador nunca ve nem define a senha, o token ou o link. Iniciar nao encerra as sessoes do cliente: elas sao encerradas
+        quando ele confirma a senha nova; o MFA nao muda. O chamado e SEMPRE gerado pela API: SUP-<n> (sequencia unica do suporte, so
+        quando o link e emitido); nao e enviado pelo aplicativo. Justificativa (10 a 500) obrigatoria. Chamado e justificativa ficam
+        no evento
+        recuperacao_senha_iniciada com administrador, sessao, ambiente, usuario e operacao. Repetir a mesma operacao (falha de rede)
+        devolve o mesmo registro (already_issued) sem novo envio. Chave propria nekkora.admin.recuperacao-senha, desligada por padrao
+        (409 admin_recovery_disabled); ligada, abre tambem a confirmacao publica do link sem abrir o pedido publico.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Nekkora-Admin-Operacao
+          in: header
+          required: true
+          description: 'UUID novo a cada pedido feito pela pessoa; a repeticao da mesma requisicao usa o mesmo valor'
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10, maxLength: 500, description: 'justificativa e verificacao feita' }
+      responses:
+        '200':
+          description: Link enviado agora (issued) ou ja enviado por esta mesma operacao (already_issued)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, event, ticket, registeredAt, expiresAt, operation]
+                properties:
+                  status: { type: string, enum: [issued, already_issued] }
+                  ticket: { type: string, pattern: '^SUP-[0-9]+$', description: 'chamado gerado pela API e gravado no registro' }
+                  event: { type: integer, description: 'numero do registro em admin_events' }
+                  registeredAt: { type: string, format: date-time }
+                  expiresAt: { type: [string, 'null'], format: date-time, description: 'validade do link (so em issued)' }
+                  operation: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403':
+          description: 'Sem a permissao (admin_permission_required) ou sem confirmacao recente (step_up_required). Nada foi feito'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Usuario inexistente. Nada foi feito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: >
+            admin_recovery_disabled (chave desligada), admin_recovery_email_unverified (sem e-mail verificado, inclui cadastro
+            pendente), admin_recovery_no_password (cadastro sem senha: o link nao teria efeito) ou admin_recovery_account_inactive
+            (cadastro suspenso ou encerrado). Nada foi enviado nem registrado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
 components:
   securitySchemes:
     adminBearer:
@@ -555,10 +627,11 @@ components:
       type: object
       required: [error]
       properties:
-        error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, rate_limited, internal_error] }
+        error: { type: string, enum: [invalid_request, unauthenticated, forbidden, not_found, conflict, rate_limited, internal_error] }
         reason:
           type: string
-          enum: [admin_session_ended, admin_mfa_enrollment_required, admin_permission_required, step_up_required]
+          enum: [admin_session_ended, admin_mfa_enrollment_required, admin_permission_required, step_up_required, admin_recovery_disabled,
+                 admin_recovery_email_unverified, admin_recovery_no_password, admin_recovery_account_inactive]
   responses:
     Issued:
       description: Token emitido

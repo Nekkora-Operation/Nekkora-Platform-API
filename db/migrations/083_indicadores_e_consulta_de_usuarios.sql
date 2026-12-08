@@ -2,7 +2,7 @@
 -- Missao ADMIN-002 (06/12/2026) e proposta admin-001/PROPOSTA.md, secoes 4 e 7.
 --
 -- CANDIDATA ate a aprovacao do PR. Depende da 082 (NEKKORA-ADMIN-001, PR #128 ainda nao mesclado). NUMERO 083 (era o provisorio
--- 087): renumerada em 06/12 pela PUBLICACAO-003, conforme a decisao D10 (numeracao contigua; ver o cabecalho da 082). So o numero
+-- 083): renumerada em 06/12 pela PUBLICACAO-003, conforme a decisao D10 (numeracao contigua; ver o cabecalho da 082). So o numero
 -- e as citacoes mudaram; a logica e a mesma.
 --
 -- *** ELEVACAO: concede ao dono administrativo (nekkora_admin_owner, 082) LEITURA DE COLUNAS ESPECIFICAS de tabelas dos

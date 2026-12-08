@@ -200,7 +200,7 @@ public final class AdminUsersService {
         }
     }
 
-    private static String instant(JsonNode n) {
+    static String instant(JsonNode n) {
         if (n == null || n.isNull() || n.isMissingNode()) {
             return null;
         }
