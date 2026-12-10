@@ -76,7 +76,8 @@ class AdminContractTest {
                 com.nekkora.core.web.ApiError.STEP_UP_REQUIRED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_DISABLED,
                 com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE,
                 com.nekkora.core.web.ApiError.ADMIN_RECOVERY_NO_PASSWORD, com.nekkora.core.web.ApiError.ADMIN_LICENSES_DISABLED, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_SUSPENDED,
-                com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_CLOSED, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_HELD, com.nekkora.core.web.ApiError.ADMIN_LICENSE_OPERATION_CONFLICT, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ALREADY_ENDED)) {
+                com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_CLOSED, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_HELD, com.nekkora.core.web.ApiError.ADMIN_LICENSE_OPERATION_CONFLICT, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ALREADY_ENDED,
+                com.nekkora.core.web.ApiError.ADMIN_LICENSE_END_DISABLED)) {
             assertThat(codes).contains(e.code());
             assertThat(reasons).contains(e.reason());
         }

@@ -621,7 +621,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [organization, summary, items, total, truncated, asOf]
+                required: [organization, summary, items, total, truncated, asOf, endEnabled]
                 properties:
                   organization: { $ref: '#/components/schemas/LicenseOrganization' }
                   summary:
@@ -640,6 +640,11 @@ paths:
                   total: { type: integer }
                   truncated: { type: boolean }
                   asOf: { type: string, format: date-time }
+                  endEnabled:
+                    type: boolean
+                    description: >
+                      o encerramento pelo Admin esta disponivel neste ambiente (chaves nekkora.admin.licencas e
+                      nekkora.admin.licencas.encerramento ligadas). Falso: o aplicativo nao oferece a acao e a API recusa
                   items:
                     type: array
                     maxItems: 500
@@ -831,7 +836,9 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
           description: >
-            admin_licenses_disabled (chave desligada), admin_license_already_ended (ja estava encerrada, por este Admin ou pelo operador)
+            admin_licenses_disabled (chave desligada), admin_license_end_disabled (encerramento desligado neste ambiente: chave
+            nekkora.admin.licencas.encerramento, conferida depois das permissoes e antes de qualquer leitura),
+            admin_license_already_ended (ja estava encerrada, por este Admin ou pelo operador)
             ou admin_license_operation_conflict (operacao ja usada com outros dados). Nada foi feito nem registrado
           content:
             application/json:
@@ -863,7 +870,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: admin_licenses_disabled (chave desligada)
+          description: admin_licenses_disabled (chave desligada) ou admin_license_end_disabled (encerramento desligado neste ambiente)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1025,7 +1032,8 @@ components:
           enum: [admin_session_ended, admin_mfa_enrollment_required, admin_permission_required, step_up_required, admin_recovery_disabled,
                  admin_recovery_email_unverified, admin_recovery_no_password, admin_recovery_account_inactive,
                  admin_licenses_disabled, admin_license_organization_suspended, admin_license_organization_closed,
-                 admin_license_organization_held, admin_license_operation_conflict, admin_license_already_ended]
+                 admin_license_organization_held, admin_license_operation_conflict, admin_license_already_ended,
+                 admin_license_end_disabled]
   responses:
     Issued:
       description: Token emitido

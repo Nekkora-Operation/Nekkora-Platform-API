@@ -322,6 +322,8 @@ public enum ApiError {
     ADMIN_LICENSE_OPERATION_CONFLICT(HttpStatus.CONFLICT, "conflict", "admin_license_operation_conflict"),
     /** Nekkora Admin (ADMIN-004): a licenca ja estava encerrada; nada foi feito. */
     ADMIN_LICENSE_ALREADY_ENDED(HttpStatus.CONFLICT, "conflict", "admin_license_already_ended"),
+    /** Nekkora Admin (ADMIN-004, producao): o encerramento de licencas pelo Admin esta desligado neste ambiente. Nada foi feito. */
+    ADMIN_LICENSE_END_DISABLED(HttpStatus.CONFLICT, "conflict", "admin_license_end_disabled"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "rate_limited"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error"),
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable");

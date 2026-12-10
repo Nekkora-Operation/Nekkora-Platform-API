@@ -41,11 +41,19 @@ public final class AdminLicensesService {
     private final AdminAuthService auth;
     private final AdminUsersRepository repo;
     private final boolean enabled;
+    /**
+     * Encerramento pelo Admin (ajuste da ADMIN-004), chave PROPRIA e desligada por padrao. Desligado, o encerramento e o resultado
+     * gravado dele recusam com 409 admin_license_end_disabled DEPOIS das permissoes e ANTES de qualquer leitura ou gravacao, e a lista
+     * informa {@code endEnabled=false} para o aplicativo nao oferecer a acao. Motivo (decisao da titular, 10/12): o encerramento nao
+     * corta autorizacoes ja entregues as maquinas nem pedidos ja enfileirados (lacunas E2 do licenciamento, admin-004/PROPOSTA.md 5.3).
+     */
+    private final boolean endEnabled;
 
-    public AdminLicensesService(AdminAuthService auth, AdminUsersRepository repo, boolean enabled) {
+    public AdminLicensesService(AdminAuthService auth, AdminUsersRepository repo, boolean enabled, boolean endEnabled) {
         this.auth = auth;
         this.repo = repo;
         this.enabled = enabled;
+        this.endEnabled = enabled && endEnabled;
     }
 
     /** Organizacoes por parte do nome ou identificador exato (ate 50), com situacao, bloqueio, modelo e totais. */
@@ -113,6 +121,7 @@ public final class AdminLicensesService {
         r.put("total", n.path("total").asLong());
         r.put("truncated", n.path("truncated").asBoolean(false));
         r.put("asOf", AdminUsersService.instant(n.path("em")));
+        r.put("endEnabled", endEnabled);
         return r;
     }
 
@@ -126,6 +135,7 @@ public final class AdminLicensesService {
         auth.requirePermission(token, c, READ, route);
         auth.requirePermission(token, c, WRITE, route);
         requireEnabled();
+        requireEndEnabled();
         UUID org = uuid(id, "admin_organizacao_identificador");
         UUID lic = uuid(license, "admin_licenca_identificador");
         UUID op = uuid(operation, "admin_operacao_identificador");
@@ -177,6 +187,7 @@ public final class AdminLicensesService {
         auth.requirePermission(token, c, READ, route);
         auth.requirePermission(token, c, WRITE, route);
         requireEnabled();
+        requireEndEnabled();
         UUID op = uuid(operation, "admin_operacao_identificador");
         JsonNode n = guarded(token, c, route, WRITE, () -> repo.licenseEndResult(auth.sessionHashOf(token), env(), op).orElseThrow(AdminLicensesService::ended));
         if (!n.path("encontrado").asBoolean(false)) {
@@ -342,6 +353,12 @@ public final class AdminLicensesService {
     private void requireEnabled() {
         if (!enabled) {
             throw new ApiException(ApiError.ADMIN_LICENSES_DISABLED, "admin_licencas_desligada", null);
+        }
+    }
+
+    private void requireEndEnabled() {
+        if (!endEnabled) {
+            throw new ApiException(ApiError.ADMIN_LICENSE_END_DISABLED, "admin_licencas_encerramento_desligado", null);
         }
     }
 

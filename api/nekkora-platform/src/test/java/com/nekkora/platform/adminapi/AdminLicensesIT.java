@@ -50,6 +50,7 @@ class AdminLicensesIT extends AdminTestSupport {
     @DynamicPropertySource
     static void licencas(DynamicPropertyRegistry r) {
         r.add("nekkora.admin.licencas.enabled", () -> "true");
+        r.add("nekkora.admin.licencas.encerramento.enabled", () -> "true");
     }
 
     // ------------------------------------------------------------------ apoio
@@ -158,6 +159,7 @@ class AdminLicensesIT extends AdminTestSupport {
     private static JsonNode lista(App a, UUID org) {
         Res l = a.get(AdminController.LICENSE_LIST.replace("{id}", org.toString()));
         assertThat(l.status()).as(l.body()).isEqualTo(200);
+        assertThat(body(l).get("endEnabled").asBoolean(false)).as("encerramento ligado nesta suite").isTrue();
         return body(l);
     }
 
