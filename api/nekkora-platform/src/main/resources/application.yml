@@ -82,6 +82,11 @@ nekkora:
     # as rotas de licencas respondem 409 admin_licenses_disabled depois da permissao
     licencas:
       enabled: ${NEKKORA_ADMIN_LICENCAS:false}
+      # ENCERRAMENTO de licenca pelo Admin: chave PROPRIA, DESLIGADA por padrao (so vale com a de cima ligada). Desligada, o
+      # encerramento e o resultado dele respondem 409 admin_license_end_disabled e a lista informa endEnabled=false. Fica desligada
+      # em producao enquanto as lacunas E2 do licenciamento (autorizacoes entregues e pedidos na fila) nao forem resolvidas
+      encerramento:
+        enabled: ${NEKKORA_ADMIN_LICENCAS_ENCERRAMENTO:false}
   emergency-notices:
     enabled: ${NEKKORA_AVISOS_EMERGENCIA:false}
   # cadastro web da identidade (Missao 1, DC-17.7): DESLIGADO por padrao; desligado, as rotas de cadastro respondem 404

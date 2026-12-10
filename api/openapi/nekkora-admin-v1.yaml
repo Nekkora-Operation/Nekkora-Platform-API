@@ -602,8 +602,11 @@ paths:
       summary: Licencas de uma organizacao (admin.licenses.read)
       description: >
         Ate 500, pelo numero, com a mesma regra de situacao da Platform: ended (encerrada), active (periodo vigente agora), scheduled
-        (so periodo futuro), expired (vencida). assigned = vinculada a uma automacao. grantOperation e ticket: a operacao
-        administrativa que criou a licenca (nulos quando concedida pelo operador da Platform).
+        (so periodo futuro), expired (vencida). assigned = vinculada a uma automacao (automation: a do vinculo aberto). grantOperation
+        e ticket: a operacao administrativa que criou a licenca (nulos quando concedida pelo operador da Platform). endedAt e
+        endTicket: o encerramento (endTicket so quando encerrada pelo Admin). summary conta TODAS as licencas (nao so as 500): valid
+        = vigentes agora; inUse = validas vinculadas a uma automacao (nao diz se ela esta executando); available = validas sem
+        vinculo; scheduled, expired (expiredAssigned: vencidas que seguem vinculadas, a espera de renovacao) e ended a parte.
       parameters:
         - name: id
           in: path
@@ -618,19 +621,37 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [organization, items, total, truncated, asOf]
+                required: [organization, summary, items, total, truncated, asOf, endEnabled]
                 properties:
                   organization: { $ref: '#/components/schemas/LicenseOrganization' }
+                  summary:
+                    type: object
+                    additionalProperties: false
+                    required: [valid, inUse, available, scheduled, expired, expiredAssigned, ended, total]
+                    properties:
+                      valid: { type: integer }
+                      inUse: { type: integer }
+                      available: { type: integer }
+                      scheduled: { type: integer }
+                      expired: { type: integer }
+                      expiredAssigned: { type: integer }
+                      ended: { type: integer }
+                      total: { type: integer }
                   total: { type: integer }
                   truncated: { type: boolean }
                   asOf: { type: string, format: date-time }
+                  endEnabled:
+                    type: boolean
+                    description: >
+                      o encerramento pelo Admin esta disponivel neste ambiente (chaves nekkora.admin.licencas e
+                      nekkora.admin.licencas.encerramento ligadas). Falso: o aplicativo nao oferece a acao e a API recusa
                   items:
                     type: array
                     maxItems: 500
                     items:
                       type: object
                       additionalProperties: false
-                      required: [id, number, status, startsAt, endsAt, assigned, grantOperation, ticket]
+                      required: [id, number, status, startsAt, endsAt, assigned, grantOperation, ticket, endedAt, endTicket, automation]
                       properties:
                         id: { type: string, format: uuid }
                         number: { type: integer }
@@ -640,6 +661,12 @@ paths:
                         assigned: { type: boolean }
                         grantOperation: { type: [string, 'null'], format: uuid }
                         ticket: { type: [string, 'null'], pattern: '^SUP-[0-9]+$' }
+                        endedAt: { type: [string, 'null'], format: date-time }
+                        endTicket: { type: [string, 'null'], pattern: '^SUP-[0-9]+$' }
+                        automation:
+                          oneOf:
+                            - type: 'null'
+                            - $ref: '#/components/schemas/LicenseAutomation'
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/SessionEnded' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -747,6 +774,103 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
           description: admin_licenses_disabled (chave desligada)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/v1/license-organizations/{id}/licenses/{license}/end:
+    post:
+      tags: [Licencas]
+      operationId: adminLicenseEnd
+      summary: Encerra UMA licenca (admin.licenses.read + admin.licenses.write, confirmacao recente)
+      description: >
+        Ajuste da NEKKORA-ADMIN-004. Mesmo efeito do encerramento do operador da Platform (ato 3): a licenca deixa de ser vigente, nao
+        volta e nao renova; o vinculo aberto dela com uma automacao, se houver, e encerrado. NADA e apagado (licenca, periodos, vinculos
+        e atos ficam). Aceito em qualquer situacao da organizacao. NAO interrompe execucao ou monitoracao em andamento e nao envia
+        mensagem a ninguem: no modelo por licenca, so o trabalho NOVO da automacao passa a ser recusado (license_required) pelas
+        conferencias existentes; no modelo anterior nada muda agora. Chamado SUP-<n> gerado pela API. Repetir a mesma operacao com os
+        mesmos dados devolve o resultado gravado (already_ended); com outros dados, 409 admin_license_operation_conflict. Evento
+        licenca_encerrada com administrador, sessao, ambiente, organizacao, licenca, automacao, chamado, justificativa e operacao.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: license
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Nekkora-Admin-Operacao
+          in: header
+          required: true
+          description: 'UUID novo a cada encerramento pedido pela pessoa; a repeticao da mesma requisicao usa o mesmo valor'
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10, maxLength: 500, description: 'justificativa' }
+      responses:
+        '200':
+          description: Encerrada agora (ended) ou ja encerrada por esta mesma operacao (already_ended)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LicenseEnd' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403':
+          description: 'Sem as permissoes (admin_permission_required) ou sem confirmacao recente (step_up_required). Nada foi feito'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Licenca inexistente nesta organizacao. Nada foi feito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: >
+            admin_licenses_disabled (chave desligada), admin_license_end_disabled (encerramento desligado neste ambiente: chave
+            nekkora.admin.licencas.encerramento, conferida depois das permissoes e antes de qualquer leitura),
+            admin_license_already_ended (ja estava encerrada, por este Admin ou pelo operador)
+            ou admin_license_operation_conflict (operacao ja usada com outros dados). Nada foi feito nem registrado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/v1/license-ends/{operation}:
+    get:
+      tags: [Licencas]
+      operationId: adminLicenseEndResult
+      summary: Resultado de um encerramento do proprio administrador (resposta perdida); nao encerra nada
+      parameters:
+        - name: operation
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: O encerramento gravado por esta operacao (already_ended)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LicenseEnd' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Nenhum encerramento gravado por esta operacao do administrador (pode ser pedido de novo com a mesma operacao)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: admin_licenses_disabled (chave desligada) ou admin_license_end_disabled (encerramento desligado neste ambiente)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -867,6 +991,37 @@ components:
             properties:
               id: { type: string, format: uuid }
               number: { type: integer }
+    LicenseAutomation:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, suspended, archived, unknown], description: 'situacao administrativa da automacao (nao diz se executa agora)' }
+    LicenseEnd:
+      type: object
+      additionalProperties: false
+      required: [status, event, ticket, end, operation, organizationId, organizationName, licenseId, licenseNumber, endedAt, automation,
+                 environment, registeredAt]
+      properties:
+        status: { type: string, enum: [ended, already_ended] }
+        event: { type: integer, description: 'numero do registro em admin_events' }
+        ticket: { type: string, pattern: '^SUP-[0-9]+$' }
+        end: { type: string, format: uuid }
+        operation: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        organizationName: { type: string }
+        licenseId: { type: string, format: uuid }
+        licenseNumber: { type: integer }
+        endedAt: { type: string, format: date-time }
+        automation:
+          description: 'a automacao cujo vinculo foi encerrado junto; nulo se a licenca estava livre'
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/LicenseAutomation'
+        environment: { $ref: '#/components/schemas/Environment' }
+        registeredAt: { type: string, format: date-time }
     Error:
       type: object
       required: [error]
@@ -877,7 +1032,8 @@ components:
           enum: [admin_session_ended, admin_mfa_enrollment_required, admin_permission_required, step_up_required, admin_recovery_disabled,
                  admin_recovery_email_unverified, admin_recovery_no_password, admin_recovery_account_inactive,
                  admin_licenses_disabled, admin_license_organization_suspended, admin_license_organization_closed,
-                 admin_license_organization_held, admin_license_operation_conflict]
+                 admin_license_organization_held, admin_license_operation_conflict, admin_license_already_ended,
+                 admin_license_end_disabled]
   responses:
     Issued:
       description: Token emitido

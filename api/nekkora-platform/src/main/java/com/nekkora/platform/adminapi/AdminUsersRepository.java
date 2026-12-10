@@ -135,6 +135,21 @@ public final class AdminUsersRepository {
                 .params(tokenHash, env, operation).query(String.class).single())));
     }
 
+    /**
+     * O encerramento de uma licenca, numa transacao: {"confirmacao": false}, {"recusa": ...}, {"conflito": true} ou o resultado (novo ou
+     * repetido). Vazio = sessao invalida. 55000 (encerrada por outro caminho durante a gravacao) sai como excecao: nada foi gravado.
+     */
+    public Optional<JsonNode> licenseEnd(String tokenHash, String env, UUID organization, UUID license, UUID operation, String reason) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql(
+                "SELECT public.admin_license_end(?, ?, ?, ?, ?, ?, NULL)::text")
+                .params(tokenHash, env, organization, license, operation, reason).query(String.class).single())));
+    }
+
+    public Optional<JsonNode> licenseEndResult(String tokenHash, String env, UUID operation) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_license_end_result(?, ?, ?)::text")
+                .params(tokenHash, env, operation).query(String.class).single())));
+    }
+
     static String sqlStateOf(Throwable t) {
         return sqlState(t);
     }
