@@ -108,6 +108,52 @@ public final class AdminUsersRepository {
         })));
     }
 
+    // ------------------------------------------------------------------ licencas (ADMIN-004, 085)
+
+    public Optional<JsonNode> licenseOrganizations(String tokenHash, String env, String query) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_license_organizations(?, ?, ?)::text")
+                .params(tokenHash, env, query).query(String.class).single())));
+    }
+
+    public Optional<JsonNode> licenseList(String tokenHash, String env, UUID organization) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_license_list(?, ?, ?)::text")
+                .params(tokenHash, env, organization).query(String.class).single())));
+    }
+
+    /**
+     * A concessao, numa transacao: {"confirmacao": false}, {"recusa": ...}, {"conflito": true} ou o resultado (novo ou repetido).
+     * Vazio = sessao invalida. 55000 (organizacao mudou durante a gravacao) sai como excecao: nada foi gravado.
+     */
+    public Optional<JsonNode> licenseGrant(String tokenHash, String env, UUID organization, UUID operation, int quantity, int months, String reason) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql(
+                "SELECT public.admin_license_grant(?, ?, ?, ?, ?, ?, ?, NULL)::text")
+                .params(tokenHash, env, organization, operation, quantity, months, reason).query(String.class).single())));
+    }
+
+    public Optional<JsonNode> licenseGrantResult(String tokenHash, String env, UUID operation) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_license_grant_result(?, ?, ?)::text")
+                .params(tokenHash, env, operation).query(String.class).single())));
+    }
+
+    /**
+     * O encerramento de uma licenca, numa transacao: {"confirmacao": false}, {"recusa": ...}, {"conflito": true} ou o resultado (novo ou
+     * repetido). Vazio = sessao invalida. 55000 (encerrada por outro caminho durante a gravacao) sai como excecao: nada foi gravado.
+     */
+    public Optional<JsonNode> licenseEnd(String tokenHash, String env, UUID organization, UUID license, UUID operation, String reason) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql(
+                "SELECT public.admin_license_end(?, ?, ?, ?, ?, ?, NULL)::text")
+                .params(tokenHash, env, organization, license, operation, reason).query(String.class).single())));
+    }
+
+    public Optional<JsonNode> licenseEndResult(String tokenHash, String env, UUID operation) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_license_end_result(?, ?, ?)::text")
+                .params(tokenHash, env, operation).query(String.class).single())));
+    }
+
+    static String sqlStateOf(Throwable t) {
+        return sqlState(t);
+    }
+
     private static Optional<JsonNode> json(String text) {
         JsonNode n = JSON.readTree(text);
         if (!n.path("sessao").asBoolean(false)) {

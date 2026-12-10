@@ -56,6 +56,25 @@ public class AdminController {
     /** Identificador de UMA abertura de ficha feita pela pessoa (auditoria sem duplicar na repeticao da mesma requisicao). */
     public static final String OPERATION_HEADER = "Nekkora-Admin-Operacao";
     public static final String USER_PASSWORD_RECOVERY = PREFIX + "/platform-users/{id}/password-recovery";
+    /** ADMIN-004: concessao manual de licencas. */
+    public static final String LICENSE_ORGANIZATIONS = PREFIX + "/license-organizations/search";
+    public static final String LICENSE_LIST = PREFIX + "/license-organizations/{id}/licenses";
+    public static final String LICENSE_GRANT = PREFIX + "/license-organizations/{id}/license-grants";
+    public static final String LICENSE_GRANT_RESULT = PREFIX + "/license-grants/{operation}";
+    public static final String LICENSE_END = PREFIX + "/license-organizations/{id}/licenses/{license}/end";
+    public static final String LICENSE_END_RESULT = PREFIX + "/license-ends/{operation}";
+
+    /** Quantidade (1 a 20), validade em meses (1 a 12) e justificativa (10 a 500). O chamado e sempre gerado pela API. */
+    public record LicenseGrantRequest(Integer quantity, Integer months, String reason) {
+    }
+
+    /** Justificativa do encerramento (10 a 500). O chamado e sempre gerado pela API. */
+    public record LicenseEndRequest(String reason) {
+    }
+
+    /** Busca de organizacoes para a concessao: o termo vai no corpo (nunca na URL). */
+    public record LicenseSearchRequest(String query) {
+    }
 
     public record PasswordRecoveryRequest(String ticket, String reason) {
     }
@@ -85,11 +104,13 @@ public class AdminController {
     private final AdminAuthService service;
     private final AdminUsersService users;
     private final AdminRecoveryService recoveries;
+    private final AdminLicensesService licenses;
 
-    public AdminController(AdminAuthService service, AdminUsersService users, AdminRecoveryService recoveries) {
+    public AdminController(AdminAuthService service, AdminUsersService users, AdminRecoveryService recoveries, AdminLicensesService licenses) {
         this.service = service;
         this.users = users;
         this.recoveries = recoveries;
+        this.licenses = licenses;
     }
 
     private void open() {
@@ -252,6 +273,59 @@ public class AdminController {
         open();
         return noStore(recoveries.startPasswordRecovery(bearer(req), USER_PASSWORD_RECOVERY, id, req.getHeader(OPERATION_HEADER),
                 b == null ? null : b.ticket(), b == null ? null : b.reason()));
+    }
+
+    // ------------------------------------------------------------------ licencas (ADMIN-004)
+
+    /** Organizacoes para a concessao (admin.licenses.read): parte do nome ou identificador exato, ate 50. Termo no corpo. */
+    @PostMapping(LICENSE_ORGANIZATIONS)
+    public ResponseEntity<Map<String, Object>> licenseOrganizations(@RequestBody(required = false) LicenseSearchRequest b, HttpServletRequest req) {
+        open();
+        return noStore(licenses.organizations(bearer(req), human(req), LICENSE_ORGANIZATIONS, b == null ? null : b.query()));
+    }
+
+    /** Licencas da organizacao (admin.licenses.read). */
+    @GetMapping(LICENSE_LIST)
+    public ResponseEntity<Map<String, Object>> licenseList(@PathVariable("id") String id, HttpServletRequest req) {
+        open();
+        return noStore(licenses.licenses(bearer(req), human(req), LICENSE_LIST, id));
+    }
+
+    /**
+     * Concessao manual (admin.licenses.read + admin.licenses.write, confirmacao recente, justificativa; chamado gerado). Cabecalho de
+     * operacao obrigatorio: repetir a mesma operacao nao concede de novo.
+     */
+    @PostMapping(LICENSE_GRANT)
+    public ResponseEntity<Map<String, Object>> licenseGrant(@PathVariable("id") String id, @RequestBody(required = false) LicenseGrantRequest b,
+                                                            HttpServletRequest req) {
+        open();
+        return noStore(licenses.grant(bearer(req), LICENSE_GRANT, id, req.getHeader(OPERATION_HEADER), b == null ? null : b.quantity(),
+                b == null ? null : b.months(), b == null ? null : b.reason()));
+    }
+
+    /** Resultado de uma concessao do proprio administrador (resposta perdida); nao concede nada. */
+    @GetMapping(LICENSE_GRANT_RESULT)
+    public ResponseEntity<Map<String, Object>> licenseGrantResult(@PathVariable("operation") String operation, HttpServletRequest req) {
+        open();
+        return noStore(licenses.grantResult(bearer(req), human(req), LICENSE_GRANT_RESULT, operation));
+    }
+
+    /**
+     * Encerramento de UMA licenca (admin.licenses.read + admin.licenses.write, confirmacao recente, justificativa; chamado gerado). Nada e
+     * apagado. Cabecalho de operacao obrigatorio: repetir a mesma operacao nao encerra de novo.
+     */
+    @PostMapping(LICENSE_END)
+    public ResponseEntity<Map<String, Object>> licenseEnd(@PathVariable("id") String id, @PathVariable("license") String license,
+                                                          @RequestBody(required = false) LicenseEndRequest b, HttpServletRequest req) {
+        open();
+        return noStore(licenses.end(bearer(req), LICENSE_END, id, license, req.getHeader(OPERATION_HEADER), b == null ? null : b.reason()));
+    }
+
+    /** Resultado de um encerramento do proprio administrador (resposta perdida); nao encerra nada. */
+    @GetMapping(LICENSE_END_RESULT)
+    public ResponseEntity<Map<String, Object>> licenseEndResult(@PathVariable("operation") String operation, HttpServletRequest req) {
+        open();
+        return noStore(licenses.endResult(bearer(req), human(req), LICENSE_END_RESULT, operation));
     }
 
     // ------------------------------------------------------------------
