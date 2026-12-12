@@ -61,16 +61,22 @@ public final class Limits {
     }
 
     /**
-     * Como {@link #passwordAdmission(String)}; com {@code identity} (HMAC do e-mail), quem ja acertou a senha a partir desta
-     * origem nos ultimos {@code r15Known} continua entrando com a origem no teto R15b (escritorio atras de NAT com um vizinho
-     * abusando), so que na faixa reduzida. A decisao continua sem consultar o banco: o marcador e por origem + HMAC.
+     * Como {@link #passwordAdmission(String)}; com {@code identity} (HMAC do e-mail), a identidade que ja acertou a senha a
+     * partir desta origem nos ultimos {@code r15Known} (escritorio atras de NAT com um vizinho abusando):
+     * <ul>
+     * <li>continua entrando com a origem no teto R15b;</li>
+     * <li>nao cai na faixa reduzida por causa das falhas da origem;</li>
+     * <li>nao soma falha a origem quando e recusada por capacidade (429/503): senao a vitima de um ataque, ao receber 503,
+     * viraria suspeita e passaria a receber 429.</li>
+     * </ul>
+     * As falhas de senha dela continuam contando normalmente (R8 e R15). A decisao continua sem consultar o banco: o marcador e
+     * por origem + HMAC.
      */
     public com.nekkora.platform.auth.crypto.PasswordHasher.Admission passwordAdmission(String ip, String identity) {
         String origin = ClientIpResolver.rateKey(ip);
         long failures = failClosed(() -> redis.count("nk:rl:r15:" + origin, cfg.r15Window()));
-        boolean known = false;
+        boolean known = identity != null && failClosed(() -> redis.remainingMs(r15Known(origin, identity))) > 0;
         if (failures >= cfg.r15Block()) {
-            known = identity != null && failClosed(() -> redis.remainingMs(r15Known(origin, identity))) > 0;
             if (!known) {
                 // SEGURANCA-001 (SEG-13): tentativa espalhada por muitas contas a partir da mesma origem
                 LOG.info("evento=auth.rate_limited regra=R15b ip={}", ClientIpResolver.truncated(ip));
@@ -78,9 +84,12 @@ public final class Limits {
             }
             LOG.info("evento=auth.origem_no_teto_identidade_conhecida regra=R15b ip={}", ClientIpResolver.truncated(ip));
         }
-        boolean suspect = known || failures >= cfg.r15Failures();
+        boolean suspect = !known && failures >= cfg.r15Failures();
         if (suspect) {
             LOG.info("evento=auth.origem_suspeita regra=R15 ip={}", ClientIpResolver.truncated(ip));
+        }
+        if (known) {
+            return new com.nekkora.platform.auth.crypto.PasswordHasher.Admission(origin, false, null);
         }
         return new com.nekkora.platform.auth.crypto.PasswordHasher.Admission(origin, suspect, () -> {
             try {
