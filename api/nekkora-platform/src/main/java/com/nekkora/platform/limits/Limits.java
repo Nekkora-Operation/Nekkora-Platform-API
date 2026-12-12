@@ -85,7 +85,7 @@ public final class Limits {
     public boolean recoveryAllowed(UUID org, String identity, String ip) {
         return failClosed(() -> {
             long byIdentity = redis.recordFailure("nk:rl:r5i:" + org + ":" + identity, cfg.r5Window());
-            long byIp = redis.recordFailure("nk:rl:r5p:" + ip, cfg.r5Window());
+            long byIp = redis.recordFailure("nk:rl:r5p:" + ClientIpResolver.rateKey(ip), cfg.r5Window());
             return byIdentity <= cfg.r5PerIdentity() && byIp <= cfg.r5PerIp();
         });
     }
@@ -96,7 +96,7 @@ public final class Limits {
      */
     public void identityRoutes(String ip) {
         failClosed(() -> {
-            long waitTime = redis.consume("nk:rl:r12:" + ip, cfg.r6Capacity(), cfg.r6PerSecond());
+            long waitTime = redis.consume("nk:rl:r12:" + ClientIpResolver.rateKey(ip), cfg.r6Capacity(), cfg.r6PerSecond());
             if (waitTime > 0) {
                 LOG.info("evento=identidade.rate_limited regra=R12 ip={}", ClientIpResolver.truncated(ip));
                 throw rateLimited(waitTime);
@@ -107,7 +107,7 @@ public final class Limits {
 
     /** R9: pedido de cadastro por IP (valores de r5-per-ip). false = nao processar (a resposta continua 202 identica). */
     public boolean signupAllowed(String ip) {
-        return failClosed(() -> redis.recordFailure("nk:rl:r9p:" + ip, cfg.r5Window()) <= cfg.r5PerIp());
+        return failClosed(() -> redis.recordFailure("nk:rl:r9p:" + ClientIpResolver.rateKey(ip), cfg.r5Window()) <= cfg.r5PerIp());
     }
 
     /**
@@ -117,7 +117,7 @@ public final class Limits {
     public boolean signupMailAllowed(String globalIdentity, String ip) {
         return failClosed(() -> {
             long byIdentity = redis.recordFailure("nk:rl:r9bi:" + globalIdentity, cfg.r5Window());
-            long byIp = redis.recordFailure("nk:rl:r9bp:" + ip, cfg.r5Window());
+            long byIp = redis.recordFailure("nk:rl:r9bp:" + ClientIpResolver.rateKey(ip), cfg.r5Window());
             return byIdentity <= cfg.r5PerIdentity() && byIp <= cfg.r5PerIp();
         });
     }
@@ -129,7 +129,7 @@ public final class Limits {
     public boolean identityRecoveryAllowed(String globalIdentity, String ip) {
         return failClosed(() -> {
             long byIdentity = redis.recordFailure("nk:rl:r14i:" + globalIdentity, cfg.r5Window());
-            long byIp = redis.recordFailure("nk:rl:r14p:" + ip, cfg.r5Window());
+            long byIp = redis.recordFailure("nk:rl:r14p:" + ClientIpResolver.rateKey(ip), cfg.r5Window());
             return byIdentity <= cfg.r5PerIdentity() && byIp <= cfg.r5PerIp();
         });
     }
@@ -262,7 +262,7 @@ public final class Limits {
     }
 
     private static String r8(String globalIdentity, String ip) {
-        return "nk:rl:r8i:" + globalIdentity + ":" + ip;
+        return "nk:rl:r8i:" + globalIdentity + ":" + ClientIpResolver.rateKey(ip);
     }
 
     /** R7 (sessao validada ou IP). Retorna false se o Redis estiver indisponivel (quem chama decide). */
@@ -287,7 +287,7 @@ public final class Limits {
     /** Balde por IP das rotas administrativas sem sessao (login, ativacao, desafio), com a capacidade e a taxa de R6. */
     public void adminRoutes(String ip) {
         failClosed(() -> {
-            long waitTime = redis.consume("nk:rl:adm:ip:" + ip, cfg.r6Capacity(), cfg.r6PerSecond());
+            long waitTime = redis.consume("nk:rl:adm:ip:" + ClientIpResolver.rateKey(ip), cfg.r6Capacity(), cfg.r6PerSecond());
             if (waitTime > 0) {
                 LOG.info("evento=admin.rate_limited regra=ADM-IP ip={}", ClientIpResolver.truncated(ip));
                 throw rateLimited(waitTime);
@@ -338,7 +338,7 @@ public final class Limits {
     private static final String ADMIN_NB = "nk:rl:adm:nb:";
 
     private static String adminR1(String person, String ip) {
-        return "nk:rl:adm:r1:" + person + ":" + ip;
+        return "nk:rl:adm:r1:" + person + ":" + ClientIpResolver.rateKey(ip);
     }
 
     private void applyProgressiveDelay(String rule, UUID org, String identity, long failures, int threshold, Duration window) {
@@ -350,7 +350,7 @@ public final class Limits {
     }
 
     private static String r1(UUID org, String identity, String ip) {
-        return "nk:rl:r1:" + org + ":" + identity + ":" + ip;
+        return "nk:rl:r1:" + org + ":" + identity + ":" + ClientIpResolver.rateKey(ip);
     }
 
     private static String notBeforeKey(String rule, UUID org, String identity) {
