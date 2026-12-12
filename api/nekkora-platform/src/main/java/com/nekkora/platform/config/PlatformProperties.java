@@ -56,6 +56,11 @@ public record PlatformProperties(
             int r10Exchanges, Duration r10Window,
             int r11Creations, Duration r11Window,
             int r13Failures, Duration r13Window,
-            int r15Failures, Duration r15Window, int r15Block) {
+            int r15Failures, Duration r15Window, int r15Block, Duration r15Known) {
+        public Limits {
+            if (r15Known == null) {
+                r15Known = Duration.ofDays(30);
+            }
+        }
     }
 }

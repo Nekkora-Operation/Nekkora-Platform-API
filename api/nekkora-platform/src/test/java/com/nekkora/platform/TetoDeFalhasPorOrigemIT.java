@@ -44,4 +44,23 @@ class TetoDeFalhasPorOrigemIT extends IdentityTestBase {
         assertThat(comConta.body()).isEqualTo(inexistente.body());
         assertThat(login(de("198.18.72.4"), existente, SENHA).status()).as("outra origem").isEqualTo(200);
     }
+
+    @Test
+    void quemJaEntrouDaOrigemContinuaEntrandoNoTeto() throws Exception {
+        // R3-01: escritorio atras do mesmo IP; a colega ja entrou daqui antes do vizinho abusar
+        String colega = email();
+        String nova = email();
+        confirmed(colega, SENHA);
+        confirmed(nova, SENHA);
+        String ip = "198.18.72.9";
+        assertThat(login(de(ip), colega, SENHA).status()).isEqualTo(200);
+        for (int i = 0; i < 8; i++) {
+            assertThat(login(de(ip), email(), "Senha-Errada-Longa-1").status()).isEqualTo(401);
+        }
+        assertThat(login(de(ip), email(), "Senha-Errada-Longa-1").status()).as("desconhecida no teto").isEqualTo(429);
+        assertThat(login(de(ip), nova, SENHA).status()).as("conta que nunca entrou desta origem").isEqualTo(429);
+        assertThat(login(de(ip), colega, SENHA).status()).as("ja entrou desta origem: continua entrando").isEqualTo(200);
+        BrowserClient.Response errada = login(de(ip), colega, "Senha-Errada-Longa-1");
+        assertThat(errada.status()).as("senha errada da conhecida: 401 comum, sem revelar nada").isEqualTo(401);
+    }
 }
