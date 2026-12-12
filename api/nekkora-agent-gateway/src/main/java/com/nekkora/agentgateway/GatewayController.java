@@ -672,9 +672,6 @@ public class GatewayController {
             return r;
         } catch (ApiException e) {
             if (e.apiError() == ApiError.UNAUTHENTICATED) {
-                if (t != null) {
-                    limiter.recordFailure(CREDENTIAL_FAILURES_PREFIX + t.id(), FAILURE_WINDOW);
-                }
                 failure(RequestContextFilter.ip(req), e.internalReason());
             }
             throw e;
@@ -687,20 +684,20 @@ public class GatewayController {
 
     static final String TOKEN_ATTR = "nekkora.agent.credencial";
     private static final String OK_PREFIX = "agent:ok:";
-    private static final String CREDENTIAL_FAILURES_PREFIX = "agent:falhas:cred:";
 
     /**
      * SEGURANCA-001 (SEG-08): o bloqueio por IP (falhas de credencial e de codigo de pareamento na janela) NAO derruba as maquinas
-     * legitimas que estao atras do mesmo IP. Passa quem apresenta uma credencial que AUTENTICOU com sucesso na ultima janela e
-     * que nao acumulou falhas proprias; a credencial continua sendo conferida inteira logo depois. As demais (formato invalido,
-     * credencial desconhecida ou nunca autenticada, codigos de pareamento): 429 como antes, sem consulta ao banco.
+     * legitimas que estao atras do mesmo IP. Passa quem apresenta uma credencial que AUTENTICOU com sucesso na ultima janela; a
+     * credencial continua sendo conferida inteira logo depois (consulta pela chave + SHA-256, sem Argon2), e um segredo errado
+     * recebe 401. Falhas com o id de uma credencial NAO bloqueiam essa credencial (R3-02: um vizinho que soubesse o id derrubaria
+     * a maquina); o custo dessas tentativas fica limitado pela taxa da borda. As demais (formato invalido, credencial desconhecida
+     * ou nunca autenticada, codigos de pareamento): 429 como antes, sem consulta ao banco.
      */
     private void guardFailures(String ip, MachineToken t) {
         if (limiter.count("agent:falhas:" + ClientIpResolver.rateKey(ip), FAILURE_WINDOW) < limits.redeemFailuresPerHour()) {
             return;
         }
-        if (t != null && MachineToken.CREDENTIAL.equals(t.prefix()) && limiter.remainingMs(OK_PREFIX + t.id()) > 0
-                && limiter.count(CREDENTIAL_FAILURES_PREFIX + t.id(), FAILURE_WINDOW) < limits.redeemFailuresPerHour()) {
+        if (t != null && MachineToken.CREDENTIAL.equals(t.prefix()) && limiter.remainingMs(OK_PREFIX + t.id()) > 0) {
             return;
         }
         throw new ApiException(ApiError.RATE_LIMITED, "falhas_por_ip", FAILURE_WINDOW.toSeconds());
