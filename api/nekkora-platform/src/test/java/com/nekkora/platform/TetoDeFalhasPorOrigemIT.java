@@ -1,0 +1,47 @@
+package com.nekkora.platform;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.nekkora.core.testsupport.BrowserClient;
+
+/**
+ * SEGURANCA-001 (SEG-13): uma origem que erra a senha em MUITAS contas diferentes (uma tentativa por conta, o que nao aciona os
+ * limites por conta) para no teto R15b. Teto reduzido a 8 aqui (producao: 100) para o teste ser curto. Outra origem nao e afetada,
+ * e a resposta e a mesma para e-mail existente ou nao.
+ */
+class TetoDeFalhasPorOrigemIT extends IdentityTestBase {
+
+    @DynamicPropertySource
+    static void ownContext(DynamicPropertyRegistry r) {
+        r.add("nekkora.cadastro.enabled", () -> "true");
+        r.add("nekkora.entrada-geral.enabled", () -> "true");
+        r.add("nekkora.limits.r15-failures", () -> "4");
+        r.add("nekkora.limits.r15-block", () -> "8");
+    }
+
+    private BrowserClient de(String ip) {
+        BrowserClient b = client();
+        b.forwardedIp = ip;
+        return b;
+    }
+
+    @Test
+    void tentativaEspalhadaParaNoTetoDaOrigem() throws Exception {
+        String existente = email();
+        confirmed(existente, SENHA);
+        String ip = "198.18.72.3";
+        for (int i = 0; i < 8; i++) {
+            assertThat(login(de(ip), email(), "Senha-Errada-Longa-1").status()).isEqualTo(401);
+        }
+        BrowserClient.Response inexistente = login(de(ip), email(), "Senha-Errada-Longa-1");
+        BrowserClient.Response comConta = login(de(ip), existente, SENHA);
+        assertThat(inexistente.status()).isEqualTo(429);
+        assertThat(comConta.status()).as("no teto, nem a senha certa passa pela origem (decidido antes de procurar a conta)").isEqualTo(429);
+        assertThat(comConta.body()).isEqualTo(inexistente.body());
+        assertThat(login(de("198.18.72.4"), existente, SENHA).status()).as("outra origem").isEqualTo(200);
+    }
+}

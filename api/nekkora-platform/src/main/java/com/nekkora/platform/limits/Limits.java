@@ -58,7 +58,13 @@ public final class Limits {
      */
     public com.nekkora.platform.auth.crypto.PasswordHasher.Admission passwordAdmission(String ip) {
         String origin = ClientIpResolver.rateKey(ip);
-        boolean suspect = failClosed(() -> redis.count("nk:rl:r15:" + origin, cfg.r15Window()) >= cfg.r15Failures());
+        long failures = failClosed(() -> redis.count("nk:rl:r15:" + origin, cfg.r15Window()));
+        if (failures >= cfg.r15Block()) {
+            // SEGURANCA-001 (SEG-13): tentativa espalhada por muitas contas a partir da mesma origem
+            LOG.info("evento=auth.rate_limited regra=R15b ip={}", ClientIpResolver.truncated(ip));
+            throw rateLimited(cfg.r15Window().toMillis());
+        }
+        boolean suspect = failures >= cfg.r15Failures();
         if (suspect) {
             LOG.info("evento=auth.origem_suspeita regra=R15 ip={}", ClientIpResolver.truncated(ip));
         }
