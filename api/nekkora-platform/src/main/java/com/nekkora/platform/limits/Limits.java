@@ -57,14 +57,28 @@ public final class Limits {
      * da origem na janela (qualquer causa, inclusive e-mail inexistente) >= r15Failures. Decidido ANTES de procurar a conta.
      */
     public com.nekkora.platform.auth.crypto.PasswordHasher.Admission passwordAdmission(String ip) {
+        return passwordAdmission(ip, null);
+    }
+
+    /**
+     * Como {@link #passwordAdmission(String)}; com {@code identity} (HMAC do e-mail), quem ja acertou a senha a partir desta
+     * origem nos ultimos {@code r15Known} continua entrando com a origem no teto R15b (escritorio atras de NAT com um vizinho
+     * abusando), so que na faixa reduzida. A decisao continua sem consultar o banco: o marcador e por origem + HMAC.
+     */
+    public com.nekkora.platform.auth.crypto.PasswordHasher.Admission passwordAdmission(String ip, String identity) {
         String origin = ClientIpResolver.rateKey(ip);
         long failures = failClosed(() -> redis.count("nk:rl:r15:" + origin, cfg.r15Window()));
+        boolean known = false;
         if (failures >= cfg.r15Block()) {
-            // SEGURANCA-001 (SEG-13): tentativa espalhada por muitas contas a partir da mesma origem
-            LOG.info("evento=auth.rate_limited regra=R15b ip={}", ClientIpResolver.truncated(ip));
-            throw rateLimited(cfg.r15Window().toMillis());
+            known = identity != null && failClosed(() -> redis.remainingMs(r15Known(origin, identity))) > 0;
+            if (!known) {
+                // SEGURANCA-001 (SEG-13): tentativa espalhada por muitas contas a partir da mesma origem
+                LOG.info("evento=auth.rate_limited regra=R15b ip={}", ClientIpResolver.truncated(ip));
+                throw rateLimited(cfg.r15Window().toMillis());
+            }
+            LOG.info("evento=auth.origem_no_teto_identidade_conhecida regra=R15b ip={}", ClientIpResolver.truncated(ip));
         }
-        boolean suspect = failures >= cfg.r15Failures();
+        boolean suspect = known || failures >= cfg.r15Failures();
         if (suspect) {
             LOG.info("evento=auth.origem_suspeita regra=R15 ip={}", ClientIpResolver.truncated(ip));
         }
@@ -78,6 +92,20 @@ public final class Limits {
                 // Redis fora: a resposta continua a da recusa original
             }
         });
+    }
+
+    /** Senha conferida (antes do MFA): a identidade passa a ser conhecida nesta origem por {@code r15Known}. */
+    public void passwordAccepted(String ip, String identity) {
+        try {
+            Duration d = cfg.r15Known();
+            redis.notBefore(r15Known(ClientIpResolver.rateKey(ip), identity), d, d);
+        } catch (LimiterUnavailable e) {
+            LOG.warn("evento=limitador.indisponivel operacao=origem_conhecida");
+        }
+    }
+
+    private static String r15Known(String origin, String identity) {
+        return "nk:rl:r15ok:" + origin + ":" + identity;
     }
 
     private void originFailure(String ip) {

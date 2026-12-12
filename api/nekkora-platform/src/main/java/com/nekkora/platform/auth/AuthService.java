@@ -138,7 +138,7 @@ public final class AuthService {
             throw denied("R_entrada", org, identity, ip);
         }
         // SEGURANCA-001 (SEG-04): admissao ao Argon2 pela origem, antes de procurar a conta
-        PasswordHasher.Admission admission = limits.passwordAdmission(ip);
+        PasswordHasher.Admission admission = limits.passwordAdmission(ip, org + ":" + identity);
         Optional<Account> account = tx.inOrganization(org, Mode.READ_ONLY, j -> accounts.byEmail(j, org, IdentityHmac.normalize(email)));
         boolean passwordOk;
         if (account.isEmpty() || account.get().passwordHash() == null) {
@@ -151,6 +151,7 @@ public final class AuthService {
             limits.passwordFailure(org, identity, ip);
             throw denied("senha_ou_conta", org, identity, ip);
         }
+        limits.passwordAccepted(ip, org + ":" + identity);
         Account c = account.get();
         String candidate = hasher.needsRehash(c.passwordHash()) ? hasher.generate(password) : null;
         String token = Tokens.newToken();

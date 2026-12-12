@@ -236,6 +236,9 @@ nekkora:
     # SEGURANCA-001 (SEG-13): teto de falhas de senha por origem entre contas diferentes (tentativa espalhada). A partir dele,
     # 429 em qualquer tentativa de senha da origem ate a janela esvaziar. Alto o bastante para um escritorio atras de um NAT.
     r15-block: 100
+    # SEGURANCA-001 (R3-01): quem acertou a senha a partir da origem nesse prazo continua entrando com a origem no teto R15b
+    # (na faixa reduzida do Argon2); marcador por origem + HMAC do e-mail, sem consulta ao banco
+    r15-known: 30d
 
 logging:
   level:
