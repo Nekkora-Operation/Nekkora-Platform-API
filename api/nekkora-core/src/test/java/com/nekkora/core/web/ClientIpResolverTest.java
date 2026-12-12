@@ -35,4 +35,14 @@ class ClientIpResolverTest {
         assertThat(ClientIpResolver.truncated("203.0.113.9")).isEqualTo("203.0.113.0/24");
         assertThat(ClientIpResolver.truncated("2001:db8:1:2:3::9")).startsWith("2001:db8:1:").endsWith("/48");
     }
+
+    /** SEGURANCA-001 (INF-F2): limites por IPv6 contam o /64 inteiro; IPv4 continua por endereco. */
+    @Test
+    void rateKeyAgregaIpv6No64() {
+        assertThat(ClientIpResolver.rateKey("203.0.113.9")).isEqualTo("203.0.113.9");
+        String a = ClientIpResolver.rateKey("2001:db8:1:2:aaaa:bbbb:cccc:1");
+        assertThat(a).isEqualTo(ClientIpResolver.rateKey("2001:db8:1:2::ffff")).endsWith("/64").startsWith("2001:db8:1:2:");
+        assertThat(a).as("outro /64").isNotEqualTo(ClientIpResolver.rateKey("2001:db8:1:3::1"));
+        assertThat(ClientIpResolver.rateKey("invalido")).isEqualTo("invalido");
+    }
 }

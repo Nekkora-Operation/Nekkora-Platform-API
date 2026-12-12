@@ -49,6 +49,29 @@ public final class ClientIpResolver {
     }
 
     /** IP truncado para log (/24 IPv4, /48 IPv6). */
+    /**
+     * SEGURANCA-001 (INF-F2): chave dos limites por IP. IPv4: o endereco. IPv6: o prefixo /64 (a menor rede que um provedor
+     * entrega a um assinante; quem tem um /64 escolhe qualquer um dos 2^64 enderecos, e a chave por /128 deixava cada endereco
+     * com o seu proprio balde). Texto que nao e IP volta como veio.
+     */
+    public static String rateKey(String ip) {
+        if (ip == null || ip.indexOf(':') < 0) {
+            return ip; // IPv4 (ou texto que nao e IP): sem consulta de nome
+        }
+        try {
+            byte[] b = InetAddress.getByName(ip).getAddress(); // com ':' e literal IPv6: nao consulta DNS
+            if (b.length == 4) {
+                return ip;
+            }
+            for (int i = 8; i < b.length; i++) {
+                b[i] = 0;
+            }
+            return InetAddress.getByAddress(b).getHostAddress() + "/64";
+        } catch (UnknownHostException | RuntimeException e) {
+            return ip;
+        }
+    }
+
     public static String truncated(String ip) {
         try {
             byte[] b = InetAddress.getByName(ip).getAddress();
