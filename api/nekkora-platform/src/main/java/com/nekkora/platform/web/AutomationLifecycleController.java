@@ -108,9 +108,9 @@ public class AutomationLifecycleController {
 
     @PutMapping(path = "/api/v1/o/{org}/automation-versions/{version}/artifact", consumes = "application/zip")
     public ResponseEntity<?> attachArtifact(@PathVariable UUID org, @PathVariable UUID version, HttpServletRequest req) {
-        byte[] zip = body(req);
+        requireDeclaredSize(req);
         try {
-            return ResponseEntity.ok(service.attachArtifact(org, SessionFilter.principal(req), SessionFilter.token(req), version, zip));
+            return ResponseEntity.ok(service.attachArtifact(org, SessionFilter.principal(req), SessionFilter.token(req), version, () -> body(req)));
         } catch (PackageInspector.Rejected e) {
             return ResponseEntity.status(422).body(rejected(e.reason()));
         }
@@ -126,10 +126,10 @@ public class AutomationLifecycleController {
                                              @RequestParam(name = "expectedSha256", required = false) String expectedSha256,
                                              @RequestParam(name = "runtime", required = false) String runtime,
                                              @RequestParam(name = "argument", required = false) List<String> arguments, HttpServletRequest req) {
-        byte[] zip = body(req);
+        requireDeclaredSize(req);
         try {
             AutomationLifecycleService.DraftPut r = service.putDraftPackage(org, SessionFilter.principal(req), SessionFilter.token(req), automation,
-                    expectedVersion, expectedSha256, runtime, arguments, zip);
+                    expectedVersion, expectedSha256, runtime, arguments, () -> body(req));
             return ResponseEntity.status(r.created() ? HttpStatus.CREATED : HttpStatus.OK).body(r.version());
         } catch (PackageInspector.Rejected e) {
             return ResponseEntity.status(422).body(rejected(e.reason()));
@@ -163,12 +163,20 @@ public class AutomationLifecycleController {
         return m;
     }
 
-    /** Corpo com teto: nunca mais que o limite do pacote mais um byte em memoria. */
-    private static byte[] body(HttpServletRequest req) {
-        long declared = req.getContentLengthLong();
-        if (declared > PackageInspector.MAX_ZIP_BYTES) {
+    /** Tamanho declarado acima do teto: 400 antes de qualquer leitura (barato, antes da autoridade). */
+    private static void requireDeclaredSize(HttpServletRequest req) {
+        if (req.getContentLengthLong() > PackageInspector.MAX_ZIP_BYTES) {
             throw ApiException.invalid("tamanho");
         }
+    }
+
+    /**
+     * Corpo com teto: nunca mais que o limite do pacote mais um byte em memoria. SEGURANCA-001 (UP-01): chamado pelo servico
+     * so DEPOIS de conferir sessao, autoridade e alvo; recusado antes, o corpo nunca e lido.
+     */
+    private static byte[] body(HttpServletRequest req) {
+        long declared = req.getContentLengthLong();
+        requireDeclaredSize(req);
         try (InputStream in = req.getInputStream()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.max(0, Math.min(declared, 1 << 20)));
             byte[] buf = new byte[64 * 1024];
