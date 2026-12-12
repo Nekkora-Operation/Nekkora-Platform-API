@@ -181,6 +181,10 @@ nekkora:
     max-concurrent: 4
     queue: 8
     wait-ms: 2000
+    # SEGURANCA-001 (SEG-04): por origem (IP; IPv6 por /64), no maximo 2 calculos simultaneos; a origem com falhas demais
+    # (R15) so ocupa 1 das 4 vagas. Acima disso: 429 imediato. A decisao nao depende de o e-mail existir.
+    per-origin: 2
+    suspect-slots: 1
   keys:
     aes-current: ${NEKKORA_MFA_CHAVE_ID}
     aes-by-id: ${NEKKORA_MFA_CHAVES}
@@ -225,6 +229,10 @@ nekkora:
     # e-mail), falhando fechado
     r13-failures: 5
     r13-window: 15m
+    # SEGURANCA-001 (SEG-04) R15: falhas de senha por origem (qualquer causa, inclusive e-mail inexistente) que tornam a
+    # origem suspeita para o Argon2 (faixa reduzida; nao bloqueia)
+    r15-failures: 20
+    r15-window: 15m
 
 logging:
   level:

@@ -52,9 +52,27 @@ public final class Limits {
         });
     }
 
+    /**
+     * SEGURANCA-001 (SEG-04) R15: como a origem entra no Argon2. A chave e a do IP (IPv6 por /64); suspeita = falhas de senha
+     * da origem na janela (qualquer causa, inclusive e-mail inexistente) >= r15Failures. Decidido ANTES de procurar a conta.
+     */
+    public com.nekkora.platform.auth.crypto.PasswordHasher.Admission passwordAdmission(String ip) {
+        String origin = ClientIpResolver.rateKey(ip);
+        boolean suspect = failClosed(() -> redis.count("nk:rl:r15:" + origin, cfg.r15Window()) >= cfg.r15Failures());
+        if (suspect) {
+            LOG.info("evento=auth.origem_suspeita regra=R15 ip={}", ClientIpResolver.truncated(ip));
+        }
+        return new com.nekkora.platform.auth.crypto.PasswordHasher.Admission(origin, suspect);
+    }
+
+    private void originFailure(String ip) {
+        redis.recordFailure("nk:rl:r15:" + ClientIpResolver.rateKey(ip), cfg.r15Window());
+    }
+
     /** Falha de senha: R1 e R2 (atraso progressivo a partir da r2Inicio-esima falha na janela). */
     public void passwordFailure(UUID org, String identity, String ip) {
         failClosed(() -> {
+            originFailure(ip);
             redis.recordFailure(r1(org, identity, ip), cfg.r1Window());
             applyProgressiveDelay("r2", org, identity, redis.recordFailure("nk:rl:r2:" + org + ":" + identity, cfg.r2Window()), cfg.r2Threshold(), cfg.r2Window());
             return null;
@@ -226,6 +244,7 @@ public final class Limits {
     /** Senha errada na entrada geral: R8 (identidade+IP) e atraso progressivo (valores de R2). */
     public void identityPasswordFailure(String globalIdentity, String ip) {
         failClosed(() -> {
+            originFailure(ip);
             redis.recordFailure(r8(globalIdentity, ip), cfg.r1Window());
             long n = redis.recordFailure("nk:rl:r8:" + globalIdentity, cfg.r2Window());
             identityDelay("nk:rl:r8nb:" + globalIdentity, n, cfg.r2Threshold(), cfg.r2Window());
