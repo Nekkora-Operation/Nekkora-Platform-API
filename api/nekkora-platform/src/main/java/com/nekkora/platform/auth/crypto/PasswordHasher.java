@@ -59,12 +59,36 @@ public final class PasswordHasher {
     private final int queue;
     private final long waitMs;
     private final String dummy;
+    /** SEGURANCA-001 (SEG-04): calculos em andamento por origem (IP; IPv6 por /64) e a faixa da origem suspeita. */
+    private final java.util.concurrent.ConcurrentHashMap<String, AtomicInteger> perOrigin = new java.util.concurrent.ConcurrentHashMap<>();
+    private final int perOriginMax;
+    private final Semaphore suspectSlots;
+
+    /**
+     * Quem pede o calculo. {@code origin}: chave da origem ({@code ClientIpResolver.rateKey}); nulo = sem limite por origem
+     * (caminhos ja autenticados, ferramentas). {@code suspect}: a origem tem falhas de senha demais na janela; fica na faixa
+     * reduzida. As duas coisas sao decididas ANTES de saber se o e-mail existe: a resposta (429) e a mesma nos dois casos.
+     */
+    public record Admission(String origin, boolean suspect) {
+        public static final Admission NONE = new Admission(null, false);
+    }
 
     public PasswordHasher(Parameters current, int maxConcurrent, int queue, long waitMs) {
+        this(current, maxConcurrent, queue, waitMs, 0, maxConcurrent);
+    }
+
+    /**
+     * @param perOriginMax calculos simultaneos por origem (0 = sem limite). Acima: 429 imediato, sem fila.
+     * @param suspectSlots das {@code maxConcurrent} vagas, quantas a origem suspeita pode ocupar ao mesmo tempo. Faixa cheia:
+     *                     429 imediato. As demais vagas ficam para as outras origens.
+     */
+    public PasswordHasher(Parameters current, int maxConcurrent, int queue, long waitMs, int perOriginMax, int suspectSlots) {
         this.current = current;
         this.slots = new Semaphore(maxConcurrent, true);
         this.queue = queue;
         this.waitMs = waitMs;
+        this.perOriginMax = perOriginMax;
+        this.suspectSlots = new Semaphore(Math.max(1, Math.min(suspectSlots, maxConcurrent)));
         // hash ficticio: parametros vigentes, senha e salt aleatorios nunca persistidos (§4.4)
         byte[] randomPassword = new byte[32];
         RANDOM.nextBytes(randomPassword);
@@ -77,7 +101,11 @@ public final class PasswordHasher {
 
     /** Gera o hash de uma senha nova (pelo semaforo). */
     public String generate(char[] password) {
-        return withPermission(() -> generateWithoutSemaphore(password));
+        return generate(password, Admission.NONE);
+    }
+
+    public String generate(char[] password, Admission a) {
+        return admitted(a, () -> generateWithoutSemaphore(password));
     }
 
     /**
@@ -85,16 +113,70 @@ public final class PasswordHasher {
      * hash FICTICIO (mesmo custo) e devolve false.
      */
     public boolean verify(char[] password, String stored) {
+        return verify(password, stored, Admission.NONE);
+    }
+
+    public boolean verify(char[] password, String stored, Admission a) {
         Matcher m = stored == null ? null : PHC.matcher(stored);
         boolean known = m != null && m.matches() && "19".equals(m.group(1)) && "1".equals(m.group(4));
         String target = known ? stored : dummy;
-        boolean ok = withPermission(() -> check(password, target));
+        boolean ok = admitted(a, () -> check(password, target));
         return known && ok;
     }
 
     /** Verificacao do caminho de conta inexistente (sempre false, mesmo custo). */
     public void verifyDummy(char[] password) {
-        withPermission(() -> check(password, dummy));
+        verifyDummy(password, Admission.NONE);
+    }
+
+    public void verifyDummy(char[] password, Admission a) {
+        admitted(a, () -> check(password, dummy));
+    }
+
+    /**
+     * SEGURANCA-001 (SEG-04): antes do semaforo global, o limite por origem e a faixa da origem suspeita. Sem isso, poucas
+     * origens (logins com e-mails inexistentes custam o mesmo Argon2 que os verdadeiros) enchiam as 4 vagas e a fila e todo
+     * mundo recebia 503. Agora: no maximo {@code perOriginMax} calculos por origem; a origem suspeita so usa
+     * {@code suspectSlots} vagas; as outras vagas continuam para quem nao esta abusando.
+     */
+    private <T> T admitted(Admission a, java.util.function.Supplier<T> op) {
+        AtomicInteger mine = null;
+        if (a != null && a.origin() != null && perOriginMax > 0) {
+            mine = perOrigin.computeIfAbsent(a.origin(), k -> new AtomicInteger());
+            if (mine.incrementAndGet() > perOriginMax) {
+                release(a.origin(), mine);
+                throw new ApiException(ApiError.RATE_LIMITED, "argon2_por_origem", 1L);
+            }
+        }
+        try {
+            if (a != null && a.suspect()) {
+                if (!suspectSlots.tryAcquire()) {
+                    throw new ApiException(ApiError.RATE_LIMITED, "argon2_origem_suspeita", 1L);
+                }
+                try {
+                    return withPermission(op);
+                } finally {
+                    suspectSlots.release();
+                }
+            }
+            return withPermission(op);
+        } finally {
+            if (mine != null) {
+                release(a.origin(), mine);
+            }
+        }
+    }
+
+    private void release(String origin, AtomicInteger counter) {
+        if (counter.decrementAndGet() <= 0) {
+            perOrigin.remove(origin, counter);
+        }
+    }
+
+    /** Calculos em andamento desta origem (para testes e diagnostico). */
+    int inFlight(String origin) {
+        AtomicInteger c = perOrigin.get(origin);
+        return c == null ? 0 : c.get();
     }
 
     /**
