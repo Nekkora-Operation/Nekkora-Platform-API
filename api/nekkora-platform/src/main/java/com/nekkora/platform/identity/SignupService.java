@@ -154,6 +154,12 @@ public final class SignupService {
             throw ApiException.invalid("nome");
         }
         passwordRule.enforce(password);
+        // SEGURANCA-001 (AU-A3): token desconhecido, vencido, revogado ou consumido e recusado ANTES do Argon2 (64 MiB, semaforo
+        // global de 4 + fila 8). Antes, tokens aleatorios de formato valido, de poucos IPs, enchiam o semaforo e o login de todas
+        // as pessoas recebia 503. A transacao abaixo continua conferindo tudo sob as travas.
+        if (tx.inIdentity(new TokenEmail(token), Mode.READ_ONLY, (id, j) -> Boolean.TRUE).isEmpty()) {
+            throw ApiException.invalid("token");
+        }
         String passwordHash = hasher.generate(password);
         String tokenHash = Tokens.sha256Hex(token);
         boolean confirmed;
