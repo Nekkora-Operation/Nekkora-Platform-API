@@ -1,6 +1,9 @@
 # Imagem de EXECUCAO (E2E local) dos processos Platform e Portal: JRE 21, usuario sem privilegio, sem segredo
 # embutido (tudo por ambiente). O jar vem do build Maven feito antes pelo run.sh (spring-boot repackage).
-FROM eclipse-temurin:21-jre-alpine
+# SEGURANCA-001: base fixada pelo digest do indice multiarquitetura (linux/amd64 e linux/arm64; a EC2 e arm64), para a
+# revisao sempre construir sobre a mesma imagem. Temurin 21.0.13.1+2 (27/11/2026, com a correcao do "java4shell",
+# CVE-2026-114938) sobre Alpine 3.24.4. Para atualizar: trocar tag e digest juntos (docker buildx imagetools inspect).
+FROM eclipse-temurin:21.0.13.1_2-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
 RUN addgroup -S nekkora && adduser -S -G nekkora -H nekkora
 # pasta do armazenamento local de artefatos (so usada com NEKKORA_ARTEFATOS_DIR; um volume montado nela herda o dono)
 RUN mkdir -p /var/lib/nekkora/artefatos && chown nekkora:nekkora /var/lib/nekkora/artefatos && chmod 700 /var/lib/nekkora/artefatos
