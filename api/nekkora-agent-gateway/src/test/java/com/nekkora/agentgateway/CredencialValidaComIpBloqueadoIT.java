@@ -84,12 +84,15 @@ class CredencialValidaComIpBloqueadoIT {
         assertThat(legitima.authorizations().status()).isEqualTo(200);
         assertThat(nova.heartbeat().status()).as("credencial nunca autenticada: o bloqueio do IP vale").isEqualTo(429);
 
-        // a credencial legitima com segredo trocado: 401 e conta falha propria; nao vira passe livre
+        // R3-02: o vizinho que sabe o id da credencial legitima manda segredos errados: sempre 401 (nunca passa), e a maquina
+        // legitima NAO fica bloqueada por isso
         MachineClient falsa = new MachineClient(port, ip);
         String[] p = legitima.credential.split("\\.");
-        falsa.credential = p[0] + "." + p[1] + "." + p[2] + "." + segredo();
-        int s = falsa.heartbeat().status();
-        assertThat(s).isIn(401, 429);
+        for (int i = 0; i < 24; i++) {
+            falsa.credential = p[0] + "." + p[1] + "." + p[2] + "." + segredo();
+            assertThat(falsa.heartbeat().status()).as("segredo errado com o id certo").isEqualTo(401);
+        }
+        assertThat(legitima.heartbeat().status()).as("a legitima continua passando").isEqualTo(200);
 
         // outro IP: nada muda
         assertThat(pareada("10.71.0.10").heartbeat().status()).isEqualTo(200);
