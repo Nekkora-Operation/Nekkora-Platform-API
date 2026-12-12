@@ -38,23 +38,27 @@ public final class ActivityReads {
     static final String READ = ExecutionSummaryReads.READ;
     static final int MAX_LIMIT = 100;
 
-    /** As quatro origens, com a maquina, os instantes, a situacao e a pendencia. Parametros nomeados: :org e os filtros. */
-    private static final String UNIFIED = """
+    /**
+     * As quatro origens, com a maquina, os instantes, a situacao e a pendencia. Parametros nomeados: :org e os filtros. Os quatro
+     * tres origens com estado proprio recebem um PRE-FILTRO de estado logo depois do filtro de ambiente (vazio = todas as linhas);
+     * ver {@link #OPEN_ONLY}.
+     */
+    private static final String UNIFIED_TEMPLATE = """
             SELECT 'platform' AS kind, e.execution_id AS id, e.workspace_id, e.automation_id, e.worker_id, e.created_at AS requested_at,
                    e.started_at, e.finished_at AS ended_at, %s AS outcome, false AS attention
               FROM public.executions e
-             WHERE e.organization_id = :org AND e.workspace_id IN %s
+             WHERE e.organization_id = :org AND e.workspace_id IN %s%s
             UNION ALL
             SELECT 'local_agent', r.agent_run_id, r.workspace_id, r.automation_id, r.worker_id, r.registered_at, r.agent_started_at,
                    r.agent_ended_at, %s,
                    r.supervisor_state = 9 AND NOT EXISTS (SELECT 1 FROM public.agent_run_reconciliations c WHERE c.agent_run_id = r.agent_run_id)
               FROM public.agent_runs r
-             WHERE r.organization_id = :org AND r.workspace_id IN %s AND r.platform_execution_id IS NULL
+             WHERE r.organization_id = :org AND r.workspace_id IN %s AND r.platform_execution_id IS NULL%s
             UNION ALL
             SELECT 'local_request', q.run_request_id, q.workspace_id, q.automation_id, q.worker_id, q.requested_at, NULL::timestamptz,
                    NULL::timestamptz, %s, false
               FROM public.run_requests q
-             WHERE q.organization_id = :org AND q.workspace_id IN %s AND q.state <> 6 AND q.agent_run_id IS NULL
+             WHERE q.organization_id = :org AND q.workspace_id IN %s AND q.state <> 6 AND q.agent_run_id IS NULL%s
             UNION ALL
             SELECT 'remote', x.remote_execution_id, x.workspace_id, x.automation_id, t.worker_id, x.requested_at, t.started_at, t.ended_at, %s,
                    coalesce(t.state = 13 AND NOT EXISTS (SELECT 1 FROM public.remote_attempt_process_reports p
@@ -66,9 +70,30 @@ public final class ActivityReads {
                                   WHERE z.organization_id = x.organization_id AND z.remote_execution_id = x.remote_execution_id
                                   ORDER BY z.attempt_number DESC LIMIT 1) t ON true
              WHERE x.organization_id = :org AND x.workspace_id IN %s
-            """.formatted(ExecutionSummaryReads.PLATFORM_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.RUN_OUTCOME_SIGNALED,
-            ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.REQUEST_OUTCOME, ExecutionSummaryReads.VISIBLE, ExecutionSummaryReads.REMOTE_OUTCOME,
-            ExecutionSummaryReads.VISIBLE);
+            """;
+
+    private static String unified(String platform, String run, String request) {
+        return UNIFIED_TEMPLATE.formatted(ExecutionSummaryReads.PLATFORM_OUTCOME, ExecutionSummaryReads.VISIBLE, platform,
+                ExecutionSummaryReads.RUN_OUTCOME_SIGNALED, ExecutionSummaryReads.VISIBLE, run, ExecutionSummaryReads.REQUEST_OUTCOME,
+                ExecutionSummaryReads.VISIBLE, request, ExecutionSummaryReads.REMOTE_OUTCOME, ExecutionSummaryReads.VISIBLE);
+    }
+
+    /** Todas as linhas (historico, resumo por maquina). */
+    static final String UNIFIED = unified("", "", "");
+
+    /**
+     * SEGURANCA-001 (CAP-02): so as linhas que PODEM estar em andamento ou com pendencia de atencao, por um filtro de estado que o
+     * banco atende por indice (086: ix_executions_open). E um SUPERCONJUNTO exato da aba: o filtro da situacao continua aplicado
+     * por fora ({@code u.outcome = 'in_progress' OR u.attention}), entao o resultado e o mesmo de antes.
+     * <ul>
+     * <li>Platform: in_progress = status 1, 2, 3; nunca attention.</li>
+     * <li>Agent anterior: in_progress = supervisor_state 1, 2, 3; attention so com supervisor_state 9.</li>
+     * <li>Pedido ao Agent anterior: cancelado (8) e nao iniciado (4, 5, 7) nunca entram; o pedido vencido continua decidido por fora.</li>
+     * <li>Remota: a situacao depende da ultima tentativa (LATERAL); sem pre-filtro (tabelas pequenas, recurso desligado).</li>
+     * </ul>
+     */
+    static final String OPEN_ONLY = unified(" AND e.status IN (1, 2, 3)", " AND r.supervisor_state IN (1, 2, 3, 9)",
+            " AND q.state NOT IN (4, 5, 7, 8)");
 
     private final WorkspaceAccess access;
 
@@ -119,7 +144,7 @@ public final class ActivityReads {
                   LEFT JOIN public.agents ag ON ag.organization_id = :org AND ag.agent_id = wa.agent_id
                   LEFT JOIN public.remote_schedule_occurrences so ON u.kind = 'remote' AND so.organization_id = :org AND so.remote_execution_id = u.id
                   LEFT JOIN public.remote_schedules sc ON sc.organization_id = :org AND sc.schedule_id = so.schedule_id
-                """.formatted(UNIFIED) + where + " ORDER BY u.requested_at DESC, u.id DESC LIMIT :limit";
+                """.formatted("in_progress".equals(f.tab()) ? OPEN_ONLY : UNIFIED) + where + " ORDER BY u.requested_at DESC, u.id DESC LIMIT :limit";
         JdbcClient.StatementSpec q = access.visibleWorkspacesQuery(j, sql, org, membership, READ).param("org", org).param("limit", f.limit() + 1);
         if (f.from() != null && !"in_progress".equals(f.tab())) {
             q = q.param("from", f.from());
