@@ -187,32 +187,45 @@ public final class ExecutionSummaryReads {
                 ) l ORDER BY l.requested_at DESC LIMIT 1) le ON true
             """.formatted(PLATFORM_OUTCOME, RUN_OUTCOME, REQUEST_OUTCOME, REMOTE_OUTCOME, LAST_ATTEMPT);
 
-    private static final String AUTOMATIONS = """
-            SELECT a.automation_id, a.workspace_id, w.name AS workspace_name, a.name, left(a.name, :prefix) AS sort_key, a.description, a.status,
-                   lv.automation_version_id AS latest_version_id, lv.version_number AS latest_version_number, lv.published_at AS latest_published_at,
-                   le.source AS last_source, le.id AS last_id, le.outcome AS last_outcome, le.requested_at AS last_requested_at
+    /**
+     * SEGURANCA-001 (CAP-01): a PAGINA (filtro, visibilidade, ordem e LIMIT) e escolhida PRIMEIRO, so com automacoes e ambientes;
+     * a ultima versao e a ultima execucao (as LATERAL) so sao calculadas para as linhas da pagina. Antes, as LATERAL rodavam para
+     * TODAS as automacoes da organizacao antes do LIMIT: com 1.000 automacoes e 300 mil execucoes, 16,7 s por chamada (e o Inicio
+     * chama duas vezes), segurando uma das 10 conexoes do pool; 10 aberturas simultaneas do Inicio esgotavam o pool para todas
+     * as organizacoes. Mesma resposta, mesma ordem.
+     */
+    private static final String PAGE = """
+            SELECT a.automation_id, a.organization_id, a.workspace_id, w.name AS workspace_name, a.name, a.description, a.status
               FROM public.automations a
               JOIN public.workspaces w ON w.organization_id = a.organization_id AND w.workspace_id = a.workspace_id
+             WHERE a.organization_id = :org""" + " AND " + WorkspaceAccess.VISIBLE_WORKSPACE_CONDITION;
+
+    private static final String DETAILS = """
+            SELECT a.automation_id, a.workspace_id, a.workspace_name, a.name, left(a.name, :prefix) AS sort_key, a.description, a.status,
+                   lv.automation_version_id AS latest_version_id, lv.version_number AS latest_version_number, lv.published_at AS latest_published_at,
+                   le.source AS last_source, le.id AS last_id, le.outcome AS last_outcome, le.requested_at AS last_requested_at
+              FROM (:page:) a
               LEFT JOIN LATERAL (SELECT v.automation_version_id, v.version_number, v.published_at
                                    FROM public.automation_versions v
                                   WHERE v.organization_id = a.organization_id AND v.automation_id = a.automation_id AND v.status = 2
                                   ORDER BY v.version_number DESC LIMIT 1) lv ON true
-            """ + LAST_EXECUTION + " WHERE a.organization_id = :org AND " + WorkspaceAccess.VISIBLE_WORKSPACE_CONDITION;
+            """ + LAST_EXECUTION + " ORDER BY left(a.name, :prefix) COLLATE \"C\", a.automation_id";
 
     /**
      * As automacoes dos ambientes visiveis, por nome, cada uma com o ambiente e a ultima execucao (ou nulo). Paginada como a
      * lista por ambiente (L03): le {@code max} linhas a partir de (afterKey, afterId).
      */
     public List<Map<String, Object>> automations(JdbcClient j, UUID org, UUID membership, List<Short> status, String afterKey, UUID afterId, int max) {
-        StringBuilder sql = new StringBuilder(AUTOMATIONS);
+        StringBuilder page = new StringBuilder(PAGE);
         if (status != null) {
-            sql.append(" AND a.status IN (:status)");
+            page.append(" AND a.status IN (:status)");
         }
         if (afterId != null) {
-            sql.append(" AND (left(a.name, :prefix) COLLATE \"C\", a.automation_id) > (CAST(:afterKey AS text) COLLATE \"C\", :afterId)");
+            page.append(" AND (left(a.name, :prefix) COLLATE \"C\", a.automation_id) > (CAST(:afterKey AS text) COLLATE \"C\", :afterId)");
         }
-        sql.append(" ORDER BY left(a.name, :prefix) COLLATE \"C\", a.automation_id LIMIT :max");
-        JdbcClient.StatementSpec q = access.visibleWorkspacesQuery(j, sql.toString(), org, membership, READ).param("org", org)
+        page.append(" ORDER BY left(a.name, :prefix) COLLATE \"C\", a.automation_id LIMIT :max");
+        String sql = DETAILS.replace("(:page:)", "(" + page + ")");
+        JdbcClient.StatementSpec q = access.visibleWorkspacesQuery(j, sql, org, membership, READ).param("org", org)
                 .param("prefix", ProductReads.NAME_SORT_PREFIX).param("max", max);
         if (status != null) {
             q = q.param("status", status);
