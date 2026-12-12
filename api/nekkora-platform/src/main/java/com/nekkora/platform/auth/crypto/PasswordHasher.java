@@ -69,8 +69,12 @@ public final class PasswordHasher {
      * (caminhos ja autenticados, ferramentas). {@code suspect}: a origem tem falhas de senha demais na janela; fica na faixa
      * reduzida. As duas coisas sao decididas ANTES de saber se o e-mail existe: a resposta (429) e a mesma nos dois casos.
      */
-    public record Admission(String origin, boolean suspect) {
-        public static final Admission NONE = new Admission(null, false);
+    public record Admission(String origin, boolean suspect, Runnable onRejected) {
+        public static final Admission NONE = new Admission(null, false, null);
+
+        public Admission(String origin, boolean suspect) {
+            this(origin, suspect, null);
+        }
     }
 
     public PasswordHasher(Parameters current, int maxConcurrent, int queue, long waitMs) {
@@ -140,6 +144,20 @@ public final class PasswordHasher {
      * {@code suspectSlots} vagas; as outras vagas continuam para quem nao esta abusando.
      */
     private <T> T admitted(Admission a, java.util.function.Supplier<T> op) {
+        try {
+            return admittedOrRejected(a, op);
+        } catch (ApiException e) {
+            // recusa por capacidade (429 da origem/faixa, 503 da fila): conta para a origem como uma falha (R15), senao quem so
+            // recebe 503 nunca chega a suspeito e continua disputando todas as vagas
+            if (a != null && a.onRejected() != null
+                    && (e.apiError() == ApiError.RATE_LIMITED || e.apiError() == ApiError.SERVICE_UNAVAILABLE)) {
+                a.onRejected().run();
+            }
+            throw e;
+        }
+    }
+
+    private <T> T admittedOrRejected(Admission a, java.util.function.Supplier<T> op) {
         AtomicInteger mine = null;
         if (a != null && a.origin() != null && perOriginMax > 0) {
             mine = perOrigin.computeIfAbsent(a.origin(), k -> new AtomicInteger());

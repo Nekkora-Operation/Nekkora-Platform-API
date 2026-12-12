@@ -68,7 +68,16 @@ public final class Limits {
         if (suspect) {
             LOG.info("evento=auth.origem_suspeita regra=R15 ip={}", ClientIpResolver.truncated(ip));
         }
-        return new com.nekkora.platform.auth.crypto.PasswordHasher.Admission(origin, suspect);
+        return new com.nekkora.platform.auth.crypto.PasswordHasher.Admission(origin, suspect, () -> {
+            try {
+                failClosed(() -> {
+                    originFailure(ip);
+                    return null;
+                });
+            } catch (RuntimeException ignored) {
+                // Redis fora: a resposta continua a da recusa original
+            }
+        });
     }
 
     private void originFailure(String ip) {

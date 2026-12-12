@@ -126,6 +126,25 @@ class AdmissaoArgon2Test {
     }
 
     @Test
+    void recusaPorCapacidadeContaComoFalhaDaOrigem() throws Exception {
+        // so 1 vaga e fila 0: com 4 pedidos juntos de origens diferentes, quem nao calcula recebe 503 e a recusa e contada
+        PasswordHasher h = new PasswordHasher(REAIS, 1, 0, 0, 2, 1);
+        java.util.concurrent.atomic.AtomicInteger contadas = new java.util.concurrent.atomic.AtomicInteger();
+        List<Callable<Void>> cs = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            String origem = "203.0.113." + (50 + i);
+            cs.add(() -> {
+                h.verifyDummy("x".toCharArray(), new PasswordHasher.Admission(origem, false, contadas::incrementAndGet));
+                return null;
+            });
+        }
+        List<String> r = juntos(cs);
+        long recusas = r.stream().filter(x -> !x.equals("ok")).count();
+        assertThat(recusas).isPositive();
+        assertThat(contadas.get()).as("cada recusa (503/429) chama o registro de falha da origem").isEqualTo((int) recusas);
+    }
+
+    @Test
     void semAdmissaoContinuaComoAntes() {
         PasswordHasher h = new PasswordHasher(REAIS, 4, 8, 2000);
         String hash = h.generate("Senha-Correta-123".toCharArray());
