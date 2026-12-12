@@ -233,6 +233,9 @@ nekkora:
     # origem suspeita para o Argon2 (faixa reduzida; nao bloqueia)
     r15-failures: 20
     r15-window: 15m
+    # SEGURANCA-001 (SEG-13): teto de falhas de senha por origem entre contas diferentes (tentativa espalhada). A partir dele,
+    # 429 em qualquer tentativa de senha da origem ate a janela esvaziar. Alto o bastante para um escritorio atras de um NAT.
+    r15-block: 100
 
 logging:
   level:
