@@ -144,7 +144,8 @@ public final class ActivityReads {
                   LEFT JOIN public.agents ag ON ag.organization_id = :org AND ag.agent_id = wa.agent_id
                   LEFT JOIN public.remote_schedule_occurrences so ON u.kind = 'remote' AND so.organization_id = :org AND so.remote_execution_id = u.id
                   LEFT JOIN public.remote_schedules sc ON sc.organization_id = :org AND sc.schedule_id = so.schedule_id
-                """.formatted("in_progress".equals(f.tab()) ? OPEN_ONLY : UNIFIED) + where + " ORDER BY u.requested_at DESC, u.id DESC LIMIT :limit";
+                """.formatted(perSourcePage("in_progress".equals(f.tab()) ? OPEN_ONLY : UNIFIED, where.toString()))
+                + where + " ORDER BY u.requested_at DESC, u.id DESC LIMIT :limit";
         JdbcClient.StatementSpec q = access.visibleWorkspacesQuery(j, sql, org, membership, READ).param("org", org).param("limit", f.limit() + 1);
         if (f.from() != null && !"in_progress".equals(f.tab())) {
             q = q.param("from", f.from());
@@ -175,6 +176,29 @@ public final class ActivityReads {
         r.put("items", rows);
         r.put("nextCursor", next);
         return r;
+    }
+
+    /**
+     * SEGURANCA-001 (CAP-03): a pagina e cortada DENTRO de cada origem (mesmos filtros, mesma ordem, mesmo LIMIT) antes da uniao.
+     * As N primeiras da uniao estao sempre entre as N primeiras de cada origem, entao o resultado e o mesmo; e o banco le cada
+     * origem pela ordem do pedido (086: ix_executions_recent) em vez de ler o historico inteiro da organizacao a cada pagina.
+     */
+    static String perSourcePage(String unified, String where) {
+        String[] sources = unified.split("UNION ALL");
+        if (sources.length != 4) {
+            throw new IllegalStateException("acompanhamento: esperava 4 origens, veio " + sources.length);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String source : sources) {
+            if (sb.length() > 0) {
+                sb.append(" UNION ALL ");
+            }
+            // so a primeira origem da uniao nomeia as colunas: cada origem sozinha recebe os mesmos nomes aqui
+            sb.append("(SELECT * FROM (").append(source)
+              .append(") u(kind, id, workspace_id, automation_id, worker_id, requested_at, started_at, ended_at, outcome, attention)").append(where)
+              .append(" ORDER BY u.requested_at DESC, u.id DESC LIMIT :limit)");
+        }
+        return sb.toString();
     }
 
     /**
