@@ -303,7 +303,8 @@ public final class AutomationLifecycleService {
      * ja tem exatamente estes bytes), que devolve o mesmo rascunho. Nao publica nem executa nada.
      */
     public DraftPut putDraftPackage(UUID org, ValidSession actor, String token, UUID automation, UUID expectedVersionId, String expectedSha256,
-                                    String runtime, List<String> arguments, byte[] zip) throws PackageInspector.Rejected {
+                                    String runtime, List<String> arguments, java.util.function.Supplier<byte[]> body)
+            throws PackageInspector.Rejected {
         requireStore();
         if (expectedSha256 != null && (expectedVersionId == null || !HEX64.matcher(expectedSha256).matches())) {
             throw ApiException.invalid("expectativa");
@@ -317,6 +318,9 @@ public final class AutomationLifecycleService {
             requireActive(j, org, automation);
             return null;
         });
+        // SEGURANCA-001 (UP-01): o corpo (ate 50 MiB) so e lido DEPOIS da sessao, da autoridade e do alvo; antes, qualquer membro
+        // fazia a Platform guardar 50 MiB na memoria por pedido, mesmo para uma automacao inexistente
+        byte[] zip = body.get();
         PackageInspector.Inspection in = PackageInspector.inspect(zip);
         try {
             store.put(org, in.sha256(), zip);
@@ -398,7 +402,8 @@ public final class AutomationLifecycleService {
      * command_json da versao mudam juntos. Uma falha entre o arquivo e a transacao deixa so um arquivo enderecado por hash,
      * sem linha, que nunca e servido como artefato de versao e e reaproveitado por um envio igual.
      */
-    public Version attachArtifact(UUID org, ValidSession actor, String token, UUID versionId, byte[] zip) throws PackageInspector.Rejected {
+    public Version attachArtifact(UUID org, ValidSession actor, String token, UUID versionId, java.util.function.Supplier<byte[]> body)
+            throws PackageInspector.Rejected {
         requireStore();
         actions.read(org, j -> {
             actions.requireActor(j, org, actor, token);
@@ -409,6 +414,7 @@ public final class AutomationLifecycleService {
             }
             return null;
         });
+        byte[] zip = body.get(); // SEGURANCA-001 (UP-01): so depois da autoridade e do alvo (ver putDraftPackage)
         PackageInspector.Inspection in = PackageInspector.inspect(zip);
         try {
             store.put(org, in.sha256(), zip);

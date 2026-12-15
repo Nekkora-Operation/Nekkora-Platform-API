@@ -428,6 +428,20 @@ public final class RemoteDelivery {
     }
 
     /**
+     * SEGURANCA-001 (GW-04): a mesma conferencia de credencial, tentativa, token, epoca e inicio que {@link #storeResult} faz,
+     * numa transacao curta e ANTES de ler o corpo (ate 20 MiB). Sem credencial valida, o corpo nunca entra na memoria; a
+     * transacao nao fica aberta durante o envio. O storeResult repete tudo sob as travas, como antes.
+     */
+    public void preauthorizeResult(MachineToken t, UUID attemptId, String token, Integer epoch) {
+        tx.inOrganization(t.organization(), Mode.READ_WRITE, j -> {
+            Machine m = auth.authenticate(j, t);
+            Row a = owned(j, m, attemptId, token, epoch);
+            requireStarted(j, m, a);
+            return null;
+        });
+    }
+
+    /**
      * A maquina envia UM arquivo de resultado da tentativa que ela executou. So de tentativa que INICIOU; com o token e a epoca
      * vigentes (continuam valendo depois do termino); numero de 1 a 50; nome relativo a pasta de saida; ate 20 MiB por arquivo
      * e 50 MiB no total. O servidor confere o SHA-256 declarado contra os bytes que chegaram e so entao grava: primeiro os
