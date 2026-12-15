@@ -30,10 +30,17 @@ public final class AdminUsersService {
 
     private final AdminAuthService auth;
     private final AdminUsersRepository repo;
+    /** ADMIN-005: chave da aprovacao de organizacoes; so decide se a ficha oferece a acao (a situacao aparece sempre). */
+    private final boolean approvalEnabled;
 
     public AdminUsersService(AdminAuthService auth, AdminUsersRepository repo) {
+        this(auth, repo, false);
+    }
+
+    public AdminUsersService(AdminAuthService auth, AdminUsersRepository repo, boolean approvalEnabled) {
         this.auth = auth;
         this.repo = repo;
+        this.approvalEnabled = approvalEnabled;
     }
 
     public Map<String, Object> metrics(String token, boolean human, String route) {
@@ -159,11 +166,58 @@ public final class AdminUsersService {
                 roles.add(role.asString());
             }
             it.put("roles", roles);
+            it.put("organizationApproval", approval(l.path("approval")));
             links.add(it);
         }
         r.put("links", links);
         r.put("operation", op.toString());
+        // ADMIN-005: a acao Aprovar so e oferecida com a chave ligada E a permissao propria (a API reconfere tudo ao aprovar)
+        boolean available = approvalEnabled && b.path("canApproveOrganizations").asBoolean(false);
+        r.put("organizationApprovalAvailable", available);
+        // a capacidade que a aprovacao aplicaria (D1), para o dialogo mostrar antes da confirmacao; so quando a acao esta disponivel
+        r.put("organizationApprovalCapacity", available ? capacity(b.path("approvalCapacity")) : null);
         return r;
+    }
+
+    /** ADMIN-005: limites de capacidade (configuracao da aprovacao ou os gravados nela); alerta nulo = sem limiar. */
+    static Map<String, Object> capacity(JsonNode l) {
+        if (l == null || l.isNull() || l.isMissingNode()) {
+            return null;
+        }
+        Map<String, Object> cap = new LinkedHashMap<>();
+        cap.put("machines", l.path("maquinas").asLong());
+        cap.put("concurrentExecutions", l.path("simultaneas").asLong());
+        cap.put("pendingExecutions", l.path("pendentes").asLong());
+        cap.put("logBytesDailyAlert", l.path("alertaRegistros").isNull() || l.path("alertaRegistros").isMissingNode() ? null : l.path("alertaRegistros").asLong());
+        cap.put("eventBytesDailyAlert", l.path("alertaEventos").isNull() || l.path("alertaEventos").isMissingNode() ? null : l.path("alertaEventos").asLong());
+        return cap;
+    }
+
+    /**
+     * ADMIN-005: situacao de aprovacao de uma organizacao, separada da situacao administrativa ({@code organizationStatus}), da conta
+     * e do vinculo da pessoa. {@code state}: {@code awaiting} (aguardando aprovacao = AGUARDANDO_ATIVACAO da 022), {@code approved}
+     * (ATIVADA), {@code not_applicable} (modelo por licenca: nao ha aprovacao) ou {@code unknown} (sem estado). {@code eligible}: a
+     * organizacao pode ser aprovada agora (ativa, sem bloqueio, modelo anterior, aguardando).
+     */
+    static Map<String, Object> approval(JsonNode a) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        boolean licensed = a.path("modelo").asInt(1) == 2;
+        JsonNode st = a.path("ativacao");
+        m.put("state", licensed ? "not_applicable"
+                : st.isNull() || st.isMissingNode() ? "unknown" : st.asInt() == 2 ? "approved" : st.asInt() == 1 ? "awaiting" : "unknown");
+        m.put("held", a.path("bloqueada").asBoolean(false));
+        m.put("licenseModel", licensed ? "licensed" : "legacy");
+        m.put("eligible", a.path("elegivel").asBoolean(false));
+        m.put("approvedAt", instant(a.path("ativadaEm")));
+        JsonNode origem = a.path("origemAtivacao");
+        m.put("approvedBy", origem.isNull() || origem.isMissingNode() ? null : switch (origem.asString()) {
+            case "nekkora_admin" -> "nekkora_admin";
+            case "operador" -> "operator";
+            default -> "previous";
+        });
+        JsonNode t = a.path("chamado");
+        m.put("ticket", t.isNull() || t.isMissingNode() ? null : t.asString());
+        return m;
     }
 
     // ------------------------------------------------------------------

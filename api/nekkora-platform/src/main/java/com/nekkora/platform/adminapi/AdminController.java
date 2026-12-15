@@ -63,6 +63,13 @@ public class AdminController {
     public static final String LICENSE_GRANT_RESULT = PREFIX + "/license-grants/{operation}";
     public static final String LICENSE_END = PREFIX + "/license-organizations/{id}/licenses/{license}/end";
     public static final String LICENSE_END_RESULT = PREFIX + "/license-ends/{operation}";
+    /** ADMIN-005: aprovacao de organizacao (aguardando ativacao -> ativada) e o resultado gravado (resposta perdida). */
+    public static final String ORGANIZATION_APPROVAL = PREFIX + "/platform-organizations/{id}/approval";
+    public static final String ORGANIZATION_APPROVAL_RESULT = PREFIX + "/organization-approvals/{operation}";
+
+    /** Justificativa (10 a 500). O chamado e sempre gerado pela API; a capacidade vem da configuracao (D1), nunca do pedido. */
+    public record OrganizationApprovalRequest(String reason) {
+    }
 
     /** Quantidade (1 a 20), validade em meses (1 a 12) e justificativa (10 a 500). O chamado e sempre gerado pela API. */
     public record LicenseGrantRequest(Integer quantity, Integer months, String reason) {
@@ -105,12 +112,15 @@ public class AdminController {
     private final AdminUsersService users;
     private final AdminRecoveryService recoveries;
     private final AdminLicensesService licenses;
+    private final AdminOrganizationsService organizations;
 
-    public AdminController(AdminAuthService service, AdminUsersService users, AdminRecoveryService recoveries, AdminLicensesService licenses) {
+    public AdminController(AdminAuthService service, AdminUsersService users, AdminRecoveryService recoveries, AdminLicensesService licenses,
+                           AdminOrganizationsService organizations) {
         this.service = service;
         this.users = users;
         this.recoveries = recoveries;
         this.licenses = licenses;
+        this.organizations = organizations;
     }
 
     private void open() {
@@ -326,6 +336,27 @@ public class AdminController {
     public ResponseEntity<Map<String, Object>> licenseEndResult(@PathVariable("operation") String operation, HttpServletRequest req) {
         open();
         return noStore(licenses.endResult(bearer(req), human(req), LICENSE_END_RESULT, operation));
+    }
+
+    // ------------------------------------------------------------------ aprovacao de organizacoes (ADMIN-005)
+
+    /**
+     * Aprovacao de organizacao (admin.organizations.approve, confirmacao recente, justificativa; chamado gerado). Mesma transicao da
+     * 022, com a capacidade da configuracao; nao concede licenca nem muda papeis, automacoes, situacao ou bloqueio. Cabecalho de
+     * operacao obrigatorio: repetir a mesma operacao nao aprova de novo.
+     */
+    @PostMapping(ORGANIZATION_APPROVAL)
+    public ResponseEntity<Map<String, Object>> organizationApproval(@PathVariable("id") String id,
+                                                                    @RequestBody(required = false) OrganizationApprovalRequest b, HttpServletRequest req) {
+        open();
+        return noStore(organizations.approve(bearer(req), ORGANIZATION_APPROVAL, id, req.getHeader(OPERATION_HEADER), b == null ? null : b.reason()));
+    }
+
+    /** Resultado de uma aprovacao do proprio administrador (resposta perdida); nao aprova nada. */
+    @GetMapping(ORGANIZATION_APPROVAL_RESULT)
+    public ResponseEntity<Map<String, Object>> organizationApprovalResult(@PathVariable("operation") String operation, HttpServletRequest req) {
+        open();
+        return noStore(organizations.approvalResult(bearer(req), human(req), ORGANIZATION_APPROVAL_RESULT, operation));
     }
 
     // ------------------------------------------------------------------

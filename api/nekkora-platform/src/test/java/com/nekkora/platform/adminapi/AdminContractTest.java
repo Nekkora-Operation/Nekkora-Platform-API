@@ -51,7 +51,7 @@ class AdminContractTest {
                 published.add(verb + " " + e.getKey());
             }
         }
-        assertThat(mapped).hasSize(24).isEqualTo(published);
+        assertThat(mapped).hasSize(26).isEqualTo(published);
         // nenhuma rota cadastra administrador, convite ou permissao (so o procedimento operacional): segmentos DEPOIS do prefixo
         Set<String> proibidos = Set.of("admin", "admins", "administrators", "users", "provision", "provisioning", "signup", "register",
                 "invitation", "invitations", "invite", "permissions", "grants", "roles");
@@ -77,7 +77,10 @@ class AdminContractTest {
                 com.nekkora.core.web.ApiError.ADMIN_RECOVERY_EMAIL_UNVERIFIED, com.nekkora.core.web.ApiError.ADMIN_RECOVERY_ACCOUNT_INACTIVE,
                 com.nekkora.core.web.ApiError.ADMIN_RECOVERY_NO_PASSWORD, com.nekkora.core.web.ApiError.ADMIN_LICENSES_DISABLED, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_SUSPENDED,
                 com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_CLOSED, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_HELD, com.nekkora.core.web.ApiError.ADMIN_LICENSE_OPERATION_CONFLICT, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ALREADY_ENDED,
-                com.nekkora.core.web.ApiError.ADMIN_LICENSE_END_DISABLED)) {
+                com.nekkora.core.web.ApiError.ADMIN_LICENSE_END_DISABLED,
+                // ADMIN-005
+                com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_APPROVAL_DISABLED, com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_ALREADY_APPROVED,
+                com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_NOT_ELIGIBLE, com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_APPROVAL_OPERATION_CONFLICT)) {
             assertThat(codes).contains(e.code());
             assertThat(reasons).contains(e.reason());
         }

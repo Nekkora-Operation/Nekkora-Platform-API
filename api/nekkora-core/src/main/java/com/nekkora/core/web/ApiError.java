@@ -324,6 +324,17 @@ public enum ApiError {
     ADMIN_LICENSE_ALREADY_ENDED(HttpStatus.CONFLICT, "conflict", "admin_license_already_ended"),
     /** Nekkora Admin (ADMIN-004, producao): o encerramento de licencas pelo Admin esta desligado neste ambiente. Nada foi feito. */
     ADMIN_LICENSE_END_DISABLED(HttpStatus.CONFLICT, "conflict", "admin_license_end_disabled"),
+    /** Nekkora Admin (ADMIN-005): a aprovacao de organizacoes pelo Admin esta desligada neste ambiente. Nada foi feito. */
+    ADMIN_ORGANIZATION_APPROVAL_DISABLED(HttpStatus.CONFLICT, "conflict", "admin_organization_approval_disabled"),
+    /** Nekkora Admin (ADMIN-005): a organizacao ja estava aprovada (ativada); nada foi feito. */
+    ADMIN_ORGANIZATION_ALREADY_APPROVED(HttpStatus.CONFLICT, "conflict", "admin_organization_already_approved"),
+    /**
+     * Nekkora Admin (ADMIN-005): a organizacao nao pode ser aprovada (suspensa, encerrada, bloqueada pela Nekkora, do modelo por
+     * licenca ou sem estado de ativacao). O aplicativo relê a ficha, que mostra a situacao atual. Nada foi feito.
+     */
+    ADMIN_ORGANIZATION_NOT_ELIGIBLE(HttpStatus.CONFLICT, "conflict", "admin_organization_not_eligible"),
+    /** Nekkora Admin (ADMIN-005): a operacao ja foi usada com outros dados (organizacao ou justificativa); nada foi feito. */
+    ADMIN_ORGANIZATION_APPROVAL_OPERATION_CONFLICT(HttpStatus.CONFLICT, "conflict", "admin_organization_approval_operation_conflict"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "rate_limited"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error"),
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable");

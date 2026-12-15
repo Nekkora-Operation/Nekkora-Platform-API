@@ -26,6 +26,7 @@ NEKKORA-ADMIN-001, etapa E1. Migration 082 (identidade administrativa). Script: 
 | `admin.access.password` | Iniciar recuperação de senha de cliente | sim |
 | `admin.access.mfa` | Iniciar recuperação de MFA de cliente | sim |
 | `admin.audit.read` | Auditoria administrativa | não |
+| `admin.organizations.approve` | Aprovar organização que aguarda aprovação (ADMIN-005; na ficha do usuário, que exige também `admin.users.read`) | sim |
 
 Minha sessão (ver, encerrar, trocar a própria senha) vale para todo administrador. Na E1, só Minha sessão existe; as outras permissões passam a ter efeito nas etapas seguintes.
 
@@ -117,6 +118,8 @@ O procedimento só mexe no banco. Ele pode rodar antes da habilitação da API; 
 
 ### 6.2 Permissões mínimas
 Dê só o que a pessoa vai usar. Para a conferência da publicação: `admin.metrics.read,admin.users.read`; acrescente `admin.access.password` só se ela for iniciar recuperação de senha de cliente.
+
+`admin.organizations.approve` (ADMIN-005) é concedida à parte, só a quem vai aprovar organizações, sempre junto com `admin.users.read` (a ação fica na ficha do usuário). A aprovação ainda depende da chave `NEKKORA_ADMIN_APROVACAO_ORGANIZACOES`, desligada por padrão: com ela desligada, a ficha mostra a situação, mas a ação não aparece e a API recusa.
 
 ### 6.3 Futuro
 Quando o IdP corporativo e a CA operacional existirem, o caminho pode passar para a `nekkora-ops`, com certificado de 15 minutos.
