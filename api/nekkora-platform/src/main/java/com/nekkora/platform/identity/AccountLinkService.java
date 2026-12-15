@@ -116,10 +116,10 @@ public final class AccountLinkService {
         if (password == null || bytesUtf8(password) > PasswordHasher.MAX_BYTES_LOGIN) {
             passwordOk = false;
         } else if (candidate.isEmpty() || candidate.get().passwordHash() == null) {
-            hasher.verifyDummy(password);
+            hasher.verifyDummy(password, limits.passwordAdmission(ip));   // SEGURANCA-001 (SEG-04)
             passwordOk = false;
         } else {
-            passwordOk = hasher.verify(password, candidate.get().passwordHash());
+            passwordOk = hasher.verify(password, candidate.get().passwordHash(), limits.passwordAdmission(ip));
         }
         if (!passwordOk) {
             throw refused(identity, target, ip, "credencial");
