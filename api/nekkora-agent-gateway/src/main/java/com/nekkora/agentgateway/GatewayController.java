@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.nekkora.core.ratelimit.RedisLimiter;
 import com.nekkora.core.web.ApiError;
 import com.nekkora.core.web.ApiException;
+import com.nekkora.core.web.ClientIpResolver;
 import com.nekkora.core.web.RequestContext;
 import com.nekkora.core.web.RequestContextFilter;
 
@@ -701,13 +702,13 @@ public class GatewayController {
     }
 
     private void guardFailures(String ip) {
-        if (limiter.count("agent:falhas:" + ip, FAILURE_WINDOW) >= limits.redeemFailuresPerHour()) {
+        if (limiter.count("agent:falhas:" + ClientIpResolver.rateKey(ip), FAILURE_WINDOW) >= limits.redeemFailuresPerHour()) {
             throw new ApiException(ApiError.RATE_LIMITED, "falhas_por_ip", FAILURE_WINDOW.toSeconds());
         }
     }
 
     private void failure(String ip, String reason) {
-        limiter.recordFailure("agent:falhas:" + ip, FAILURE_WINDOW);
+        limiter.recordFailure("agent:falhas:" + ClientIpResolver.rateKey(ip), FAILURE_WINDOW);
         LOG.info("evento=agente.autenticacao_recusada motivo={} correlacao={}", reason, RequestContext.correlation());
         throw ApiException.unauthenticated(reason);
     }
