@@ -134,7 +134,8 @@ public class PlatformConfig {
     @Bean
     PasswordHasher passwordHasher(PlatformProperties p) {
         PlatformProperties.Argon2 a = p.argon2();
-        return new PasswordHasher(new PasswordHasher.Parameters(a.memoryKib(), a.iterations(), a.parallelism()), a.maxConcurrent(), a.queue(), a.waitMs());
+        return new PasswordHasher(new PasswordHasher.Parameters(a.memoryKib(), a.iterations(), a.parallelism()), a.maxConcurrent(), a.queue(), a.waitMs(),
+                a.perOrigin(), a.suspectSlots());
     }
 
     @Bean

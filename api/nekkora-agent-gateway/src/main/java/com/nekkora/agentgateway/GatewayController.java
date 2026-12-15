@@ -172,7 +172,6 @@ public class GatewayController {
     @PostMapping("/agent/api/v1/remote/credential/renew")
     public ResponseEntity<GatewayService.Renewed> renewCredential(@RequestBody(required = false) String body, HttpServletRequest req) {
         MachineToken t = machine(req);
-        guardFailures(RequestContextFilter.ip(req));
         JsonNode n = parse(body);
         GatewayService.Renewed r = authenticated(req, () -> service.renewCredential(t, text(n, "credentialSecret")));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(r);
@@ -682,17 +681,25 @@ public class GatewayController {
     private MachineToken machine(HttpServletRequest req) {
         requireContract(req);
         String ip = RequestContextFilter.ip(req);
-        guardFailures(ip);
-        return MachineToken.bearer(req.getHeader("Authorization")).orElseGet(() -> {
+        MachineToken t = MachineToken.bearer(req.getHeader("Authorization")).orElse(null);
+        guardFailures(ip, t);
+        if (t == null) {
             failure(ip, "credencial_formato");
-            return null;
-        });
+        }
+        req.setAttribute(TOKEN_ATTR, t);
+        return t;
     }
 
     /** Executa o ato; um 401 (credencial recusada no banco) conta como falha do IP de origem. */
     private <T> T authenticated(HttpServletRequest req, java.util.function.Supplier<T> act) {
+        MachineToken t = req.getAttribute(TOKEN_ATTR) instanceof MachineToken m ? m : null;
         try {
-            return act.get();
+            T r = act.get();
+            if (t != null) {
+                // SEGURANCA-001 (SEG-08): credencial que acabou de autenticar continua passando mesmo com o IP sob bloqueio
+                limiter.notBefore(OK_PREFIX + t.id(), FAILURE_WINDOW, FAILURE_WINDOW);   // marcador simples, renovado a cada sucesso
+            }
+            return r;
         } catch (ApiException e) {
             if (e.apiError() == ApiError.UNAUTHENTICATED) {
                 failure(RequestContextFilter.ip(req), e.internalReason());
@@ -702,9 +709,28 @@ public class GatewayController {
     }
 
     private void guardFailures(String ip) {
-        if (limiter.count("agent:falhas:" + ClientIpResolver.rateKey(ip), FAILURE_WINDOW) >= limits.redeemFailuresPerHour()) {
-            throw new ApiException(ApiError.RATE_LIMITED, "falhas_por_ip", FAILURE_WINDOW.toSeconds());
+        guardFailures(ip, null);
+    }
+
+    static final String TOKEN_ATTR = "nekkora.agent.credencial";
+    private static final String OK_PREFIX = "agent:ok:";
+
+    /**
+     * SEGURANCA-001 (SEG-08): o bloqueio por IP (falhas de credencial e de codigo de pareamento na janela) NAO derruba as maquinas
+     * legitimas que estao atras do mesmo IP. Passa quem apresenta uma credencial que AUTENTICOU com sucesso na ultima janela; a
+     * credencial continua sendo conferida inteira logo depois (consulta pela chave + SHA-256, sem Argon2), e um segredo errado
+     * recebe 401. Falhas com o id de uma credencial NAO bloqueiam essa credencial (R3-02: um vizinho que soubesse o id derrubaria
+     * a maquina); o custo dessas tentativas fica limitado pela taxa da borda. As demais (formato invalido, credencial desconhecida
+     * ou nunca autenticada, codigos de pareamento): 429 como antes, sem consulta ao banco.
+     */
+    private void guardFailures(String ip, MachineToken t) {
+        if (limiter.count("agent:falhas:" + ClientIpResolver.rateKey(ip), FAILURE_WINDOW) < limits.redeemFailuresPerHour()) {
+            return;
         }
+        if (t != null && MachineToken.CREDENTIAL.equals(t.prefix()) && limiter.remainingMs(OK_PREFIX + t.id()) > 0) {
+            return;
+        }
+        throw new ApiException(ApiError.RATE_LIMITED, "falhas_por_ip", FAILURE_WINDOW.toSeconds());
     }
 
     private void failure(String ip, String reason) {
