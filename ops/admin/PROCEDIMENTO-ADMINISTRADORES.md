@@ -26,6 +26,7 @@ NEKKORA-ADMIN-001, etapa E1. Migration 082 (identidade administrativa). Script: 
 | `admin.access.password` | Iniciar recuperação de senha de cliente | sim |
 | `admin.access.mfa` | Iniciar recuperação de MFA de cliente | sim |
 | `admin.audit.read` | Auditoria administrativa | não |
+| `admin.organizations.approve` | Aprovar organização que aguarda aprovação (ADMIN-005; na ficha do usuário, que exige também `admin.users.read`) | sim |
 
 Minha sessão (ver, encerrar, trocar a própria senha) vale para todo administrador. Na E1, só Minha sessão existe; as outras permissões passam a ter efeito nas etapas seguintes.
 
@@ -118,5 +119,24 @@ O procedimento só mexe no banco. Ele pode rodar antes da habilitação da API; 
 ### 6.2 Permissões mínimas
 Dê só o que a pessoa vai usar. Para a conferência da publicação: `admin.metrics.read,admin.users.read`; acrescente `admin.access.password` só se ela for iniciar recuperação de senha de cliente.
 
-### 6.3 Futuro
+`admin.organizations.approve` (ADMIN-005) é concedida à parte, só a quem vai aprovar organizações, sempre junto com `admin.users.read` (a ação fica na ficha do usuário). A aprovação ainda depende da chave `NEKKORA_ADMIN_APROVACAO_ORGANIZACOES`, desligada por padrão: com ela desligada, a ficha mostra a situação, mas a ação não aparece e a API recusa.
+
+### 6.3 Habilitação da aprovação de organizações (ADMIN-005)
+Cada passo precisa de autorização da titular. A publicação do código não habilita nada sozinha.
+
+1. **Migrations, em ordem numérica.** A publicação da SEGURANCA-001 #142 (086: índices, sem elevação) vem **antes da #148 ou junto dela**. A 087 tem elevação, como a 085, e é aplicada depois da 086.
+   - **Exigência operacional desta entrega.** O ensaio local em ordem inversa foi só diagnóstico e não autoriza publicar a 087 antes da 086.
+   - O `migrar.sh atualizar` aplica só de ATUAL+1 em diante. Uma 086 que chegasse depois da 087 seria pulada.
+   - A trava contra lacunas na sequência está proposta na Infra (`migrar.sh` recusa antes de qualquer ação). Até ela ser publicada, a conferência é manual: a revisão publicada tem 001..087 sem lacuna.
+2. **Revisão da API com a 087, chave desligada.** A `NEKKORA_ADMIN_APROVACAO_ORGANIZACOES` fica ausente ou `false` (padrão). A ficha passa a mostrar a situação das organizações, mas não oferece a aprovação.
+3. **Permissão.** O comando `permissoes` **substitui o conjunto inteiro**.
+   - Para uma conta que já tem as sete permissões anteriores, informe as **oito**:
+     `admin.access.mfa,admin.access.password,admin.audit.read,admin.licenses.read,admin.licenses.write,admin.metrics.read,admin.organizations.approve,admin.users.read`.
+   - Informar só a permissão nova **retira as outras sete**.
+   - Antes da 087, o banco recusa a permissão nova.
+   - Confira com `consultar` que as oito aparecem.
+4. **Chave ligada** só com uma autorização própria. A capacidade da aprovação é fixa (50 máquinas, 5 execuções simultâneas, 50 pendentes, sem limiar de alerta).
+5. **Aplicativo.** O Nekkora Admin precisa de uma versão com a ADMIN-005. A instalação é manual, nunca por atualização automática.
+
+### 6.4 Futuro
 Quando o IdP corporativo e a CA operacional existirem, o caminho pode passar para a `nekkora-ops`, com certificado de 15 minutos.

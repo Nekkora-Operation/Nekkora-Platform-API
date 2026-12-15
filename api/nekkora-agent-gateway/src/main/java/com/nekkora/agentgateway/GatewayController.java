@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.nekkora.core.ratelimit.RedisLimiter;
 import com.nekkora.core.web.ApiError;
 import com.nekkora.core.web.ApiException;
+import com.nekkora.core.web.ClientIpResolver;
 import com.nekkora.core.web.RequestContext;
 import com.nekkora.core.web.RequestContextFilter;
 
@@ -171,7 +172,6 @@ public class GatewayController {
     @PostMapping("/agent/api/v1/remote/credential/renew")
     public ResponseEntity<GatewayService.Renewed> renewCredential(@RequestBody(required = false) String body, HttpServletRequest req) {
         MachineToken t = machine(req);
-        guardFailures(RequestContextFilter.ip(req));
         JsonNode n = parse(body);
         GatewayService.Renewed r = authenticated(req, () -> service.renewCredential(t, text(n, "credentialSecret")));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(r);
@@ -270,7 +270,7 @@ public class GatewayController {
     /** T03b: um arquivo de resultado da tentativa. O nome vai no cabecalho, em UTF-8 com escape de URL; os bytes, no corpo. */
     @org.springframework.web.bind.annotation.PutMapping("/agent/api/v1/remote/attempts/{attempt}/results/{number}")
     public ResponseEntity<RemoteDelivery.StoredResult> remoteResult(@PathVariable String attempt, @PathVariable String number,
-                                                                    @RequestBody(required = false) byte[] body, HttpServletRequest req) {
+                                                                    HttpServletRequest req) {
         MachineToken t = machine(req);
         UUID id = uuid(attempt);
         int n;
@@ -283,7 +283,13 @@ public class GatewayController {
             throw ApiException.invalid("resultado");
         }
         Integer epoch = epochHeader(req);
-        byte[] data = body == null ? new byte[0] : body;
+        // SEGURANCA-001 (GW-04): credencial, tentativa, token e epoca ANTES do corpo; antes o Spring lia os 20 MiB na resolucao
+        // do argumento, mesmo sem credencial (e mesmo com o IP ja bloqueado por falhas)
+        authenticated(req, () -> {
+            delivery.preauthorizeResult(t, id, req.getHeader(ATTEMPT_TOKEN_HEADER), epoch);
+            return null;
+        });
+        byte[] data = resultBody(req);
         RemoteDelivery.StoredResult r = authenticated(req, () -> delivery.storeResult(t, id, req.getHeader(ATTEMPT_TOKEN_HEADER), epoch, n, name,
                 req.getHeader(RESULT_SHA_HEADER), data));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(r);
@@ -648,20 +654,52 @@ public class GatewayController {
 
     // ------------------------------------------------------------------ apoio
 
+    /** Corpo do arquivo de resultado, lido so depois da credencial; nunca mais que o teto mais um bloco na memoria. */
+    private static byte[] resultBody(HttpServletRequest req) {
+        long declared = req.getContentLengthLong();
+        if (declared > RemoteDelivery.MAX_RESULT_BYTES) {
+            throw ApiException.invalid("resultado");
+        }
+        try (java.io.InputStream in = req.getInputStream()) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream((int) Math.max(0, Math.min(declared, 1 << 20)));
+            byte[] buf = new byte[64 * 1024];
+            long total = 0;
+            int r;
+            while ((r = in.read(buf)) > 0) {
+                total += r;
+                if (total > RemoteDelivery.MAX_RESULT_BYTES) {
+                    throw ApiException.invalid("resultado");
+                }
+                out.write(buf, 0, r);
+            }
+            return out.toByteArray();
+        } catch (java.io.IOException e) {
+            throw ApiException.invalid("corpo");
+        }
+    }
+
     private MachineToken machine(HttpServletRequest req) {
         requireContract(req);
         String ip = RequestContextFilter.ip(req);
-        guardFailures(ip);
-        return MachineToken.bearer(req.getHeader("Authorization")).orElseGet(() -> {
+        MachineToken t = MachineToken.bearer(req.getHeader("Authorization")).orElse(null);
+        guardFailures(ip, t);
+        if (t == null) {
             failure(ip, "credencial_formato");
-            return null;
-        });
+        }
+        req.setAttribute(TOKEN_ATTR, t);
+        return t;
     }
 
     /** Executa o ato; um 401 (credencial recusada no banco) conta como falha do IP de origem. */
     private <T> T authenticated(HttpServletRequest req, java.util.function.Supplier<T> act) {
+        MachineToken t = req.getAttribute(TOKEN_ATTR) instanceof MachineToken m ? m : null;
         try {
-            return act.get();
+            T r = act.get();
+            if (t != null) {
+                // SEGURANCA-001 (SEG-08): credencial que acabou de autenticar continua passando mesmo com o IP sob bloqueio
+                limiter.notBefore(OK_PREFIX + t.id(), FAILURE_WINDOW, FAILURE_WINDOW);   // marcador simples, renovado a cada sucesso
+            }
+            return r;
         } catch (ApiException e) {
             if (e.apiError() == ApiError.UNAUTHENTICATED) {
                 failure(RequestContextFilter.ip(req), e.internalReason());
@@ -671,13 +709,32 @@ public class GatewayController {
     }
 
     private void guardFailures(String ip) {
-        if (limiter.count("agent:falhas:" + ip, FAILURE_WINDOW) >= limits.redeemFailuresPerHour()) {
-            throw new ApiException(ApiError.RATE_LIMITED, "falhas_por_ip", FAILURE_WINDOW.toSeconds());
+        guardFailures(ip, null);
+    }
+
+    static final String TOKEN_ATTR = "nekkora.agent.credencial";
+    private static final String OK_PREFIX = "agent:ok:";
+
+    /**
+     * SEGURANCA-001 (SEG-08): o bloqueio por IP (falhas de credencial e de codigo de pareamento na janela) NAO derruba as maquinas
+     * legitimas que estao atras do mesmo IP. Passa quem apresenta uma credencial que AUTENTICOU com sucesso na ultima janela; a
+     * credencial continua sendo conferida inteira logo depois (consulta pela chave + SHA-256, sem Argon2), e um segredo errado
+     * recebe 401. Falhas com o id de uma credencial NAO bloqueiam essa credencial (R3-02: um vizinho que soubesse o id derrubaria
+     * a maquina); o custo dessas tentativas fica limitado pela taxa da borda. As demais (formato invalido, credencial desconhecida
+     * ou nunca autenticada, codigos de pareamento): 429 como antes, sem consulta ao banco.
+     */
+    private void guardFailures(String ip, MachineToken t) {
+        if (limiter.count("agent:falhas:" + ClientIpResolver.rateKey(ip), FAILURE_WINDOW) < limits.redeemFailuresPerHour()) {
+            return;
         }
+        if (t != null && MachineToken.CREDENTIAL.equals(t.prefix()) && limiter.remainingMs(OK_PREFIX + t.id()) > 0) {
+            return;
+        }
+        throw new ApiException(ApiError.RATE_LIMITED, "falhas_por_ip", FAILURE_WINDOW.toSeconds());
     }
 
     private void failure(String ip, String reason) {
-        limiter.recordFailure("agent:falhas:" + ip, FAILURE_WINDOW);
+        limiter.recordFailure("agent:falhas:" + ClientIpResolver.rateKey(ip), FAILURE_WINDOW);
         LOG.info("evento=agente.autenticacao_recusada motivo={} correlacao={}", reason, RequestContext.correlation());
         throw ApiException.unauthenticated(reason);
     }

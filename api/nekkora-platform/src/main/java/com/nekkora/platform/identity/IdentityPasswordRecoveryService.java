@@ -120,6 +120,11 @@ public final class IdentityPasswordRecoveryService {
             throw ApiException.invalid("token");
         }
         passwordRule.enforce(newPassword);
+        // SEGURANCA-001 (AU-A3): token desconhecido, vencido, revogado ou consumido e recusado ANTES do Argon2 (ver SignupService)
+        if (tx.inIdentity(new TokenEmail(token), Mode.READ_ONLY, (id, j) -> Boolean.TRUE).isEmpty()) {
+            LOG.info("evento=identidade.recuperacao_negada ip={}", ClientIpResolver.truncated(ip));
+            throw ApiException.invalid("token");
+        }
         String newHash = hasher.generate(newPassword);
         // a chave resolve a identidade do token (qualquer proposito); a funcao confere o proposito 2 e tudo o mais sob os locks
         Optional<String> email;

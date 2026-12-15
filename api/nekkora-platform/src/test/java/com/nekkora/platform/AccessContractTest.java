@@ -139,7 +139,10 @@ class AccessContractTest {
                 // ADMIN-004
                 com.nekkora.core.web.ApiError.ADMIN_LICENSES_DISABLED, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_SUSPENDED,
                 com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_CLOSED, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ORGANIZATION_HELD, com.nekkora.core.web.ApiError.ADMIN_LICENSE_OPERATION_CONFLICT, com.nekkora.core.web.ApiError.ADMIN_LICENSE_ALREADY_ENDED,
-                com.nekkora.core.web.ApiError.ADMIN_LICENSE_END_DISABLED);
+                com.nekkora.core.web.ApiError.ADMIN_LICENSE_END_DISABLED,
+                // ADMIN-005
+                com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_APPROVAL_DISABLED, com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_ALREADY_APPROVED,
+                com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_NOT_ELIGIBLE, com.nekkora.core.web.ApiError.ADMIN_ORGANIZATION_APPROVAL_OPERATION_CONFLICT);
         for (com.nekkora.core.web.ApiError e : com.nekkora.core.web.ApiError.values()) {
             assertThat(codigos).as("codigo de erro publicado: " + e.code()).contains(e.code());
             if (e.reason() != null && !soDaMaquina.contains(e) && !soDoAdministrativo.contains(e)) {

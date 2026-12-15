@@ -87,6 +87,11 @@ nekkora:
       # em producao enquanto as lacunas E2 do licenciamento (autorizacoes entregues e pedidos na fila) nao forem resolvidas
       encerramento:
         enabled: ${NEKKORA_ADMIN_LICENCAS_ENCERRAMENTO:false}
+    # NEKKORA-ADMIN-005: APROVACAO de organizacao (aguardando ativacao -> ativada, a transicao da 022) pelo Admin. Chave PROPRIA,
+    # DESLIGADA por padrao: desligada, a aprovacao e o resultado dela respondem 409 admin_organization_approval_disabled depois da
+    # permissao, e a ficha informa que a acao nao esta disponivel (a situacao das organizacoes continua visivel)
+    aprovacao-organizacoes:
+      enabled: ${NEKKORA_ADMIN_APROVACAO_ORGANIZACOES:false}
   emergency-notices:
     enabled: ${NEKKORA_AVISOS_EMERGENCIA:false}
   # cadastro web da identidade (Missao 1, DC-17.7): DESLIGADO por padrao; desligado, as rotas de cadastro respondem 404
@@ -181,6 +186,10 @@ nekkora:
     max-concurrent: 4
     queue: 8
     wait-ms: 2000
+    # SEGURANCA-001 (SEG-04): por origem (IP; IPv6 por /64), no maximo 2 calculos simultaneos; a origem com falhas demais
+    # (R15) so ocupa 1 das 4 vagas. Acima disso: 429 imediato. A decisao nao depende de o e-mail existir.
+    per-origin: 2
+    suspect-slots: 1
   keys:
     aes-current: ${NEKKORA_MFA_CHAVE_ID}
     aes-by-id: ${NEKKORA_MFA_CHAVES}
@@ -225,6 +234,16 @@ nekkora:
     # e-mail), falhando fechado
     r13-failures: 5
     r13-window: 15m
+    # SEGURANCA-001 (SEG-04) R15: falhas de senha por origem (qualquer causa, inclusive e-mail inexistente) que tornam a
+    # origem suspeita para o Argon2 (faixa reduzida; nao bloqueia)
+    r15-failures: 20
+    r15-window: 15m
+    # SEGURANCA-001 (SEG-13): teto de falhas de senha por origem entre contas diferentes (tentativa espalhada). A partir dele,
+    # 429 em qualquer tentativa de senha da origem ate a janela esvaziar. Alto o bastante para um escritorio atras de um NAT.
+    r15-block: 100
+    # SEGURANCA-001 (R3-01): quem acertou a senha a partir da origem nesse prazo continua entrando com a origem no teto R15b
+    # (na faixa reduzida do Argon2); marcador por origem + HMAC do e-mail, sem consulta ao banco
+    r15-known: 30d
 
 logging:
   level:

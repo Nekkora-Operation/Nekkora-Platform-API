@@ -71,7 +71,7 @@ texto() { local n="$1" v="$2" min="$3" max="$4"
 email_ok() { [[ "$1" =~ ^[^@[:space:]]+@[^@[:space:]]+$ ]] && [ "${#1}" -le 254 ] || falha "e-mail invalido"; }
 perms_ok() { local p; IFS=',' read -ra P <<<"$1"; [ "${#P[@]}" -ge 1 ] || falha "pelo menos uma permissao"
              for p in "${P[@]}"; do case "$p" in
-                 admin.metrics.read|admin.users.read|admin.licenses.read|admin.licenses.write|admin.access.password|admin.access.mfa|admin.audit.read) ;;
+                 admin.metrics.read|admin.users.read|admin.licenses.read|admin.licenses.write|admin.access.password|admin.access.mfa|admin.audit.read|admin.organizations.approve) ;;
                  *) falha "permissao desconhecida: $p (matriz D4)" ;; esac; done; }
 
 novo_codigo() {   # define CODIGO_HASH (e, so no laboratorio sem hash externo, CODIGO para mostrar)

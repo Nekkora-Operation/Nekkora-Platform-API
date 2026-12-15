@@ -52,9 +52,79 @@ public final class Limits {
         });
     }
 
+    /**
+     * SEGURANCA-001 (SEG-04) R15: como a origem entra no Argon2. A chave e a do IP (IPv6 por /64); suspeita = falhas de senha
+     * da origem na janela (qualquer causa, inclusive e-mail inexistente) >= r15Failures. Decidido ANTES de procurar a conta.
+     */
+    public com.nekkora.platform.auth.crypto.PasswordHasher.Admission passwordAdmission(String ip) {
+        return passwordAdmission(ip, null);
+    }
+
+    /**
+     * Como {@link #passwordAdmission(String)}; com {@code identity} (HMAC do e-mail), a identidade que ja acertou a senha a
+     * partir desta origem nos ultimos {@code r15Known} (escritorio atras de NAT com um vizinho abusando):
+     * <ul>
+     * <li>continua entrando com a origem no teto R15b;</li>
+     * <li>nao cai na faixa reduzida por causa das falhas da origem;</li>
+     * <li>nao soma falha a origem quando e recusada por capacidade (429/503): senao a vitima de um ataque, ao receber 503,
+     * viraria suspeita e passaria a receber 429.</li>
+     * </ul>
+     * As falhas de senha dela continuam contando normalmente (R8 e R15). A decisao continua sem consultar o banco: o marcador e
+     * por origem + HMAC.
+     */
+    public com.nekkora.platform.auth.crypto.PasswordHasher.Admission passwordAdmission(String ip, String identity) {
+        String origin = ClientIpResolver.rateKey(ip);
+        long failures = failClosed(() -> redis.count("nk:rl:r15:" + origin, cfg.r15Window()));
+        boolean known = identity != null && failClosed(() -> redis.remainingMs(r15Known(origin, identity))) > 0;
+        if (failures >= cfg.r15Block()) {
+            if (!known) {
+                // SEGURANCA-001 (SEG-13): tentativa espalhada por muitas contas a partir da mesma origem
+                LOG.info("evento=auth.rate_limited regra=R15b ip={}", ClientIpResolver.truncated(ip));
+                throw rateLimited(cfg.r15Window().toMillis());
+            }
+            LOG.info("evento=auth.origem_no_teto_identidade_conhecida regra=R15b ip={}", ClientIpResolver.truncated(ip));
+        }
+        boolean suspect = !known && failures >= cfg.r15Failures();
+        if (suspect) {
+            LOG.info("evento=auth.origem_suspeita regra=R15 ip={}", ClientIpResolver.truncated(ip));
+        }
+        if (known) {
+            return new com.nekkora.platform.auth.crypto.PasswordHasher.Admission(origin, false, null);
+        }
+        return new com.nekkora.platform.auth.crypto.PasswordHasher.Admission(origin, suspect, () -> {
+            try {
+                failClosed(() -> {
+                    originFailure(ip);
+                    return null;
+                });
+            } catch (RuntimeException ignored) {
+                // Redis fora: a resposta continua a da recusa original
+            }
+        });
+    }
+
+    /** Senha conferida (antes do MFA): a identidade passa a ser conhecida nesta origem por {@code r15Known}. */
+    public void passwordAccepted(String ip, String identity) {
+        try {
+            Duration d = cfg.r15Known();
+            redis.notBefore(r15Known(ClientIpResolver.rateKey(ip), identity), d, d);
+        } catch (LimiterUnavailable e) {
+            LOG.warn("evento=limitador.indisponivel operacao=origem_conhecida");
+        }
+    }
+
+    private static String r15Known(String origin, String identity) {
+        return "nk:rl:r15ok:" + origin + ":" + identity;
+    }
+
+    private void originFailure(String ip) {
+        redis.recordFailure("nk:rl:r15:" + ClientIpResolver.rateKey(ip), cfg.r15Window());
+    }
+
     /** Falha de senha: R1 e R2 (atraso progressivo a partir da r2Inicio-esima falha na janela). */
     public void passwordFailure(UUID org, String identity, String ip) {
         failClosed(() -> {
+            originFailure(ip);
             redis.recordFailure(r1(org, identity, ip), cfg.r1Window());
             applyProgressiveDelay("r2", org, identity, redis.recordFailure("nk:rl:r2:" + org + ":" + identity, cfg.r2Window()), cfg.r2Threshold(), cfg.r2Window());
             return null;
@@ -85,7 +155,7 @@ public final class Limits {
     public boolean recoveryAllowed(UUID org, String identity, String ip) {
         return failClosed(() -> {
             long byIdentity = redis.recordFailure("nk:rl:r5i:" + org + ":" + identity, cfg.r5Window());
-            long byIp = redis.recordFailure("nk:rl:r5p:" + ip, cfg.r5Window());
+            long byIp = redis.recordFailure("nk:rl:r5p:" + ClientIpResolver.rateKey(ip), cfg.r5Window());
             return byIdentity <= cfg.r5PerIdentity() && byIp <= cfg.r5PerIp();
         });
     }
@@ -96,7 +166,7 @@ public final class Limits {
      */
     public void identityRoutes(String ip) {
         failClosed(() -> {
-            long waitTime = redis.consume("nk:rl:r12:" + ip, cfg.r6Capacity(), cfg.r6PerSecond());
+            long waitTime = redis.consume("nk:rl:r12:" + ClientIpResolver.rateKey(ip), cfg.r6Capacity(), cfg.r6PerSecond());
             if (waitTime > 0) {
                 LOG.info("evento=identidade.rate_limited regra=R12 ip={}", ClientIpResolver.truncated(ip));
                 throw rateLimited(waitTime);
@@ -107,7 +177,7 @@ public final class Limits {
 
     /** R9: pedido de cadastro por IP (valores de r5-per-ip). false = nao processar (a resposta continua 202 identica). */
     public boolean signupAllowed(String ip) {
-        return failClosed(() -> redis.recordFailure("nk:rl:r9p:" + ip, cfg.r5Window()) <= cfg.r5PerIp());
+        return failClosed(() -> redis.recordFailure("nk:rl:r9p:" + ClientIpResolver.rateKey(ip), cfg.r5Window()) <= cfg.r5PerIp());
     }
 
     /**
@@ -117,7 +187,7 @@ public final class Limits {
     public boolean signupMailAllowed(String globalIdentity, String ip) {
         return failClosed(() -> {
             long byIdentity = redis.recordFailure("nk:rl:r9bi:" + globalIdentity, cfg.r5Window());
-            long byIp = redis.recordFailure("nk:rl:r9bp:" + ip, cfg.r5Window());
+            long byIp = redis.recordFailure("nk:rl:r9bp:" + ClientIpResolver.rateKey(ip), cfg.r5Window());
             return byIdentity <= cfg.r5PerIdentity() && byIp <= cfg.r5PerIp();
         });
     }
@@ -129,7 +199,7 @@ public final class Limits {
     public boolean identityRecoveryAllowed(String globalIdentity, String ip) {
         return failClosed(() -> {
             long byIdentity = redis.recordFailure("nk:rl:r14i:" + globalIdentity, cfg.r5Window());
-            long byIp = redis.recordFailure("nk:rl:r14p:" + ip, cfg.r5Window());
+            long byIp = redis.recordFailure("nk:rl:r14p:" + ClientIpResolver.rateKey(ip), cfg.r5Window());
             return byIdentity <= cfg.r5PerIdentity() && byIp <= cfg.r5PerIp();
         });
     }
@@ -226,6 +296,7 @@ public final class Limits {
     /** Senha errada na entrada geral: R8 (identidade+IP) e atraso progressivo (valores de R2). */
     public void identityPasswordFailure(String globalIdentity, String ip) {
         failClosed(() -> {
+            originFailure(ip);
             redis.recordFailure(r8(globalIdentity, ip), cfg.r1Window());
             long n = redis.recordFailure("nk:rl:r8:" + globalIdentity, cfg.r2Window());
             identityDelay("nk:rl:r8nb:" + globalIdentity, n, cfg.r2Threshold(), cfg.r2Window());
@@ -262,7 +333,7 @@ public final class Limits {
     }
 
     private static String r8(String globalIdentity, String ip) {
-        return "nk:rl:r8i:" + globalIdentity + ":" + ip;
+        return "nk:rl:r8i:" + globalIdentity + ":" + ClientIpResolver.rateKey(ip);
     }
 
     /** R7 (sessao validada ou IP). Retorna false se o Redis estiver indisponivel (quem chama decide). */
@@ -287,7 +358,7 @@ public final class Limits {
     /** Balde por IP das rotas administrativas sem sessao (login, ativacao, desafio), com a capacidade e a taxa de R6. */
     public void adminRoutes(String ip) {
         failClosed(() -> {
-            long waitTime = redis.consume("nk:rl:adm:ip:" + ip, cfg.r6Capacity(), cfg.r6PerSecond());
+            long waitTime = redis.consume("nk:rl:adm:ip:" + ClientIpResolver.rateKey(ip), cfg.r6Capacity(), cfg.r6PerSecond());
             if (waitTime > 0) {
                 LOG.info("evento=admin.rate_limited regra=ADM-IP ip={}", ClientIpResolver.truncated(ip));
                 throw rateLimited(waitTime);
@@ -338,7 +409,7 @@ public final class Limits {
     private static final String ADMIN_NB = "nk:rl:adm:nb:";
 
     private static String adminR1(String person, String ip) {
-        return "nk:rl:adm:r1:" + person + ":" + ip;
+        return "nk:rl:adm:r1:" + person + ":" + ClientIpResolver.rateKey(ip);
     }
 
     private void applyProgressiveDelay(String rule, UUID org, String identity, long failures, int threshold, Duration window) {
@@ -350,7 +421,7 @@ public final class Limits {
     }
 
     private static String r1(UUID org, String identity, String ip) {
-        return "nk:rl:r1:" + org + ":" + identity + ":" + ip;
+        return "nk:rl:r1:" + org + ":" + identity + ":" + ClientIpResolver.rateKey(ip);
     }
 
     private static String notBeforeKey(String rule, UUID org, String identity) {

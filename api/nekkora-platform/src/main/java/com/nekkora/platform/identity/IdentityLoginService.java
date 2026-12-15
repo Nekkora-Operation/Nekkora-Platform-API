@@ -102,19 +102,22 @@ public final class IdentityLoginService {
             limits.identityPasswordFailure(identity, ip);
             throw denied("entrada", identity, ip);
         }
+        // SEGURANCA-001 (SEG-04): a admissao ao Argon2 e decidida pela ORIGEM, antes de procurar a conta
+        PasswordHasher.Admission admission = limits.passwordAdmission(ip, identity);
         String normalized = IdentityHmac.normalize(email);
         Optional<IdentityAuthRepository.Login> found = tx.preAuthentication(Mode.READ_ONLY, j -> auth.resolveLogin(j, normalized));
         boolean passwordOk;
         if (found.isEmpty() || found.get().passwordHash() == null) {
-            hasher.verifyDummy(password);
+            hasher.verifyDummy(password, admission);
             passwordOk = false;
         } else {
-            passwordOk = hasher.verify(password, found.get().passwordHash());
+            passwordOk = hasher.verify(password, found.get().passwordHash(), admission);
         }
         if (!passwordOk || !found.get().eligible()) {
             limits.identityPasswordFailure(identity, ip);
             throw denied("credencial", identity, ip);
         }
+        limits.passwordAccepted(ip, identity);
         IdentityAuthRepository.Login l = found.get();
         String candidate = hasher.needsRehash(l.passwordHash()) ? hasher.generate(password) : null;
         String token = Tokens.newToken();

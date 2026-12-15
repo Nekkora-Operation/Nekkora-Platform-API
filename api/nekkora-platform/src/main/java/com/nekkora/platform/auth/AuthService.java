@@ -137,18 +137,21 @@ public final class AuthService {
             limits.passwordFailure(org, identity, ip);
             throw denied("R_entrada", org, identity, ip);
         }
+        // SEGURANCA-001 (SEG-04): admissao ao Argon2 pela origem, antes de procurar a conta
+        PasswordHasher.Admission admission = limits.passwordAdmission(ip, org + ":" + identity);
         Optional<Account> account = tx.inOrganization(org, Mode.READ_ONLY, j -> accounts.byEmail(j, org, IdentityHmac.normalize(email)));
         boolean passwordOk;
         if (account.isEmpty() || account.get().passwordHash() == null) {
-            hasher.verifyDummy(password);
+            hasher.verifyDummy(password, admission);
             passwordOk = false;
         } else {
-            passwordOk = hasher.verify(password, account.get().passwordHash());
+            passwordOk = hasher.verify(password, account.get().passwordHash(), admission);
         }
         if (!passwordOk || !account.get().eligible()) {
             limits.passwordFailure(org, identity, ip);
             throw denied("senha_ou_conta", org, identity, ip);
         }
+        limits.passwordAccepted(ip, org + ":" + identity);
         Account c = account.get();
         String candidate = hasher.needsRehash(c.passwordHash()) ? hasher.generate(password) : null;
         String token = Tokens.newToken();
@@ -445,6 +448,14 @@ public final class AuthService {
             throw ApiException.invalid("token");
         }
         PasswordPolicy.enforce(newPassword);
+        // SEGURANCA-001 (AU-A3): token que nao existe (ou ja usado/vencido) e recusado ANTES do Argon2; a transacao abaixo
+        // confere tudo de novo sob as travas
+        boolean known = tx.inOrganization(org, Mode.READ_ONLY, j -> j.sql(
+                "SELECT count(*) FROM public.password_reset_tokens WHERE token_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > clock_timestamp()")
+                .param(Tokens.sha256Hex(token)).query(Long.class).single() > 0);
+        if (!known) {
+            throw ApiException.invalid("token");
+        }
         String newHash = hasher.generate(newPassword);
         boolean ok = tx.inOrganization(org, Mode.READ_WRITE, j -> {
             Optional<UUID> user = j.sql("SELECT user_id FROM public.password_reset_tokens WHERE token_hash = ?")
