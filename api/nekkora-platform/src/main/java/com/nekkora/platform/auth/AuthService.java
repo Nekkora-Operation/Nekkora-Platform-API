@@ -445,6 +445,14 @@ public final class AuthService {
             throw ApiException.invalid("token");
         }
         PasswordPolicy.enforce(newPassword);
+        // SEGURANCA-001 (AU-A3): token que nao existe (ou ja usado/vencido) e recusado ANTES do Argon2; a transacao abaixo
+        // confere tudo de novo sob as travas
+        boolean known = tx.inOrganization(org, Mode.READ_ONLY, j -> j.sql(
+                "SELECT count(*) FROM public.password_reset_tokens WHERE token_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > clock_timestamp()")
+                .param(Tokens.sha256Hex(token)).query(Long.class).single() > 0);
+        if (!known) {
+            throw ApiException.invalid("token");
+        }
         String newHash = hasher.generate(newPassword);
         boolean ok = tx.inOrganization(org, Mode.READ_WRITE, j -> {
             Optional<UUID> user = j.sql("SELECT user_id FROM public.password_reset_tokens WHERE token_hash = ?")
