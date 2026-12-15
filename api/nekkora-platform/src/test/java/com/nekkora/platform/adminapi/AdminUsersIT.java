@@ -423,7 +423,10 @@ class AdminUsersIT extends AdminTestSupport {
         Set<String> campos = new TreeSet<>();
         f.propertyNames().forEach(campos::add);
         assertThat(campos).containsExactlyInAnyOrder("id", "displayName", "email", "status", "emailVerified", "emailVerifiedAt", "createdAt", "links",
-                "operation");
+                "operation", "organizationApprovalAvailable", "organizationApprovalCapacity");
+        // ADMIN-005: sem a permissao propria (e com a chave desligada nesta suite), a acao nao e oferecida e a capacidade nao vem
+        assertThat(f.path("organizationApprovalAvailable").asBoolean(true)).isFalse();
+        assertThat(f.path("organizationApprovalCapacity").isNull()).isTrue();
         assertThat(f.path("id").asString()).isEqualTo(pessoa.toString());
         assertThat(f.path("email").asString()).isEqualTo(email);
         assertThat(f.path("status").asString()).isEqualTo("active");
@@ -434,7 +437,9 @@ class AdminUsersIT extends AdminTestSupport {
             Set<String> lc = new TreeSet<>();
             l.propertyNames().forEach(lc::add);
             assertThat(lc).containsExactlyInAnyOrder("organizationId", "organizationName", "organizationStatus", "accountType", "accountStatus",
-                    "membershipStatus", "roles");
+                    "membershipStatus", "roles", "organizationApproval");
+            // ADMIN-005: a situacao de aprovacao vem separada da situacao administrativa, da conta e do vinculo (organizacao nova: aguardando)
+            assertThat(l.path("organizationApproval").path("state").asString()).isEqualTo("awaiting");
             vinculos.add(l.path("organizationId").asString() + "|" + l.path("organizationStatus").asString() + "|" + l.path("accountType").asString()
                     + "|" + l.path("accountStatus").asString() + "|" + l.path("membershipStatus").asString() + "|" + l.path("roles").toString());
         }

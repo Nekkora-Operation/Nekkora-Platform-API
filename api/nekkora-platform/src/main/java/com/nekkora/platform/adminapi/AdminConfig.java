@@ -53,9 +53,21 @@ public class AdminConfig {
         return new AdminAuthService(settings, new AdminRepository(tx), hasher, hmac, limits);
     }
 
+    /**
+     * ADMIN-005: a ficha mostra a situacao de aprovacao de cada organizacao sempre; diz se a acao Aprovar esta disponivel conforme a
+     * chave PROPRIA {@code NEKKORA_ADMIN_APROVACAO_ORGANIZACOES} (desligada por padrao) e a permissao do administrador.
+     */
     @Bean
-    AdminUsersService adminUsersService(AdminAuthService auth, IdentityTransactions tx) {
-        return new AdminUsersService(auth, new AdminUsersRepository(tx));
+    AdminUsersService adminUsersService(AdminAuthService auth, IdentityTransactions tx,
+                                        @Value("${nekkora.admin.aprovacao-organizacoes.enabled:false}") boolean approvalEnabled) {
+        return new AdminUsersService(auth, new AdminUsersRepository(tx), approvalEnabled);
+    }
+
+    /** ADMIN-005: aprovacao de organizacoes, chave PROPRIA ({@code NEKKORA_ADMIN_APROVACAO_ORGANIZACOES}), desligada por padrao. */
+    @Bean
+    AdminOrganizationsService adminOrganizationsService(AdminAuthService auth, IdentityTransactions tx,
+                                                        @Value("${nekkora.admin.aprovacao-organizacoes.enabled:false}") boolean enabled) {
+        return new AdminOrganizationsService(auth, new AdminUsersRepository(tx), enabled);
     }
 
     /** ADMIN-003 (D9): chave PROPRIA, desligada por padrao; o link vale o mesmo prazo da recuperacao publica (30 min). */

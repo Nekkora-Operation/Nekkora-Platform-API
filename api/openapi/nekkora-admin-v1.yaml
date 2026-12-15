@@ -35,6 +35,7 @@ tags:
   - name: Sessao
   - name: Usuarios
   - name: Licencas
+  - name: Organizacoes
 
 paths:
   /api/admin/v1/instance:
@@ -875,6 +876,103 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/admin/v1/platform-organizations/{id}/approval:
+    post:
+      tags: [Organizacoes]
+      operationId: adminOrganizationApproval
+      summary: Aprova uma organizacao que aguarda ativacao (admin.organizations.approve, confirmacao recente)
+      description: >
+        NEKKORA-ADMIN-005 (decisoes D1-D4). Aprovar e a transicao que a Platform ja tem (migration 022): a organizacao do modelo
+        anterior sai de AGUARDANDO_ATIVACAO para ATIVADA, com a capacidade de execucao da configuracao do servidor (D1; nunca do
+        pedido) e a autoria registrada na propria aprovacao (D2), numa transacao. Nao concede licenca, nao muda papeis, vinculos nem
+        permissoes de membros, nao ativa automacoes, nao muda a situacao administrativa, o bloqueio nem o modelo, nao envia mensagem.
+        Recusa organizacao suspensa, encerrada, bloqueada pela Nekkora (D3), do modelo por licenca (D4), sem estado de ativacao
+        (admin_organization_not_eligible) ou ja aprovada (admin_organization_already_approved). O chamado e SEMPRE gerado pela API
+        (SUP-<n>, so quando a aprovacao e gravada). Repetir a mesma operacao com os mesmos dados devolve o resultado gravado
+        (already_approved); com outros dados, 409 admin_organization_approval_operation_conflict. Duas aprovacoes da mesma
+        organizacao ao mesmo tempo: a segunda espera e recebe admin_organization_already_approved. Evento organizacao_aprovada com
+        administrador, sessao, ambiente, organizacao, situacao anterior e posterior, chamado, justificativa e operacao. Chave
+        nekkora.admin.aprovacao-organizacoes, desligada por padrao.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Nekkora-Admin-Operacao
+          in: header
+          required: true
+          description: 'UUID novo a cada aprovacao pedida pela pessoa; a repeticao da mesma requisicao usa o mesmo valor'
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10, maxLength: 500, description: 'justificativa' }
+      responses:
+        '200':
+          description: Aprovada agora (approved) ou ja aprovada por esta mesma operacao (already_approved)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationApproval' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403':
+          description: 'Sem a permissao (admin_permission_required) ou sem confirmacao recente (step_up_required). Nada foi feito'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Organizacao inexistente. Nada foi feito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: >
+            admin_organization_approval_disabled (chave desligada), admin_organization_already_approved,
+            admin_organization_not_eligible (suspensa, encerrada, bloqueada, por licenca ou sem estado; a ficha mostra a situacao),
+            admin_organization_approval_operation_conflict (operacao ja usada com outros dados) ou conflict sem motivo publicado.
+            Nada foi aprovado nem registrado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/v1/organization-approvals/{operation}:
+    get:
+      tags: [Organizacoes]
+      operationId: adminOrganizationApprovalResult
+      summary: Resultado de uma aprovacao do proprio administrador (resposta perdida); nao aprova nada
+      parameters:
+        - name: operation
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Human'
+      responses:
+        '200':
+          description: A aprovacao gravada por esta operacao (already_approved)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationApproval' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/SessionEnded' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Nenhuma aprovacao gravada por esta operacao do administrador (pode ser pedida de novo com a mesma operacao)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: admin_organization_approval_disabled (chave desligada)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
 components:
   securitySchemes:
     adminBearer:
@@ -928,7 +1026,8 @@ components:
     PlatformUser:
       type: object
       additionalProperties: false
-      required: [id, displayName, email, status, emailVerified, emailVerifiedAt, createdAt, links, operation]
+      required: [id, displayName, email, status, emailVerified, emailVerifiedAt, createdAt, links, operation, organizationApprovalAvailable,
+                 organizationApprovalCapacity]
       properties:
         id: { type: string, format: uuid }
         displayName: { type: string }
@@ -938,12 +1037,21 @@ components:
         emailVerifiedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         operation: { type: string, format: uuid }
+        organizationApprovalAvailable:
+          type: boolean
+          description: 'ADMIN-005: a acao Aprovar pode ser oferecida (chave ligada e admin.organizations.approve); a API reconfere ao aprovar'
+        organizationApprovalCapacity:
+          oneOf:
+            - { $ref: '#/components/schemas/ApprovalCapacity' }
+            - { type: 'null' }
+          description: 'ADMIN-005: limites que a aprovacao aplicaria agora (D1), so quando organizationApprovalAvailable'
         links:
           type: array
           items:
             type: object
             additionalProperties: false
-            required: [organizationId, organizationName, organizationStatus, accountType, accountStatus, membershipStatus, roles]
+            required: [organizationId, organizationName, organizationStatus, accountType, accountStatus, membershipStatus, roles,
+                       organizationApproval]
             properties:
               organizationId: { type: string, format: uuid }
               organizationName: { type: string }
@@ -954,6 +1062,54 @@ components:
               roles:
                 type: array
                 items: { type: string, enum: [ORG_ADMIN, WORKSPACE_ADMIN, OPERATOR, VIEWER] }
+              organizationApproval: { $ref: '#/components/schemas/OrganizationApprovalState' }
+    OrganizationApprovalState:
+      type: object
+      additionalProperties: false
+      description: >
+        ADMIN-005: situacao de APROVACAO da organizacao (ciclo de ativacao da 022), separada da situacao administrativa, da conta e do
+        vinculo da pessoa. awaiting = aguardando aprovacao; approved = aprovada (ativada); not_applicable = modelo por licenca (nao ha
+        aprovacao); unknown = sem estado.
+      required: [state, held, licenseModel, eligible, approvedAt, approvedBy, ticket]
+      properties:
+        state: { type: string, enum: [awaiting, approved, not_applicable, unknown] }
+        held: { type: boolean, description: 'bloqueio Nekkora vigente' }
+        licenseModel: { type: string, enum: [legacy, licensed] }
+        eligible: { type: boolean, description: 'ativa, sem bloqueio, modelo anterior e aguardando: pode ser aprovada agora' }
+        approvedAt: { type: [string, 'null'], format: date-time }
+        approvedBy: { type: [string, 'null'], enum: [nekkora_admin, operator, previous, null] }
+        ticket: { type: [string, 'null'], description: 'chamado SUP-<n> da aprovacao pelo Admin' }
+    ApprovalCapacity:
+      type: object
+      additionalProperties: false
+      required: [machines, concurrentExecutions, pendingExecutions, logBytesDailyAlert, eventBytesDailyAlert]
+      description: 'limites de capacidade da aprovacao (configuracao do servidor, D1); alerta nulo = sem limiar'
+      properties:
+        machines: { type: integer }
+        concurrentExecutions: { type: integer }
+        pendingExecutions: { type: integer }
+        logBytesDailyAlert: { type: [integer, 'null'] }
+        eventBytesDailyAlert: { type: [integer, 'null'] }
+    OrganizationApproval:
+      type: object
+      additionalProperties: false
+      required: [status, event, ticket, approval, operation, organizationId, organizationName, previousState, newState, capacity,
+                 environment, registeredAt, organizationApproval, organizationStatus]
+      properties:
+        status: { type: string, enum: [approved, already_approved] }
+        event: { type: integer, description: 'numero do registro em admin_events' }
+        ticket: { type: string, pattern: '^SUP-[0-9]+$' }
+        approval: { type: string, format: uuid }
+        operation: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        organizationName: { type: string }
+        previousState: { type: string, enum: [awaiting] }
+        newState: { type: string, enum: [approved] }
+        capacity: { $ref: '#/components/schemas/ApprovalCapacity' }
+        environment: { $ref: '#/components/schemas/Environment' }
+        registeredAt: { type: string, format: date-time }
+        organizationApproval: { $ref: '#/components/schemas/OrganizationApprovalState' }
+        organizationStatus: { type: string, enum: [active, suspended, closed, unknown] }
     LicenseOrganization:
       type: object
       required: [id, name, status, held, licenseModel]
@@ -1033,7 +1189,8 @@ components:
                  admin_recovery_email_unverified, admin_recovery_no_password, admin_recovery_account_inactive,
                  admin_licenses_disabled, admin_license_organization_suspended, admin_license_organization_closed,
                  admin_license_organization_held, admin_license_operation_conflict, admin_license_already_ended,
-                 admin_license_end_disabled]
+                 admin_license_end_disabled, admin_organization_approval_disabled, admin_organization_already_approved,
+                 admin_organization_not_eligible, admin_organization_approval_operation_conflict]
   responses:
     Issued:
       description: Token emitido

@@ -150,6 +150,22 @@ public final class AdminUsersRepository {
                 .params(tokenHash, env, operation).query(String.class).single())));
     }
 
+    // ------------------------------------------------------------------ aprovacao de organizacoes (ADMIN-005, 087)
+
+    /**
+     * A aprovacao, numa transacao: {"confirmacao": false}, {"recusa": ...}, {"conflito": true} ou o resultado (novo ou repetido).
+     * Vazio = sessao invalida. 55000 (a organizacao deixou de ser elegivel sob a trava) sai como excecao: nada foi gravado.
+     */
+    public Optional<JsonNode> organizationApprove(String tokenHash, String env, UUID organization, UUID operation, String reason) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_org_approve(?, ?, ?, ?, ?, NULL)::text")
+                .params(tokenHash, env, organization, operation, reason).query(String.class).single())));
+    }
+
+    public Optional<JsonNode> organizationApprovalResult(String tokenHash, String env, UUID operation) {
+        return json(call(() -> tx.preAuthentication(Mode.READ_WRITE, j -> j.sql("SELECT public.admin_org_approval_result(?, ?, ?)::text")
+                .params(tokenHash, env, operation).query(String.class).single())));
+    }
+
     static String sqlStateOf(Throwable t) {
         return sqlState(t);
     }
