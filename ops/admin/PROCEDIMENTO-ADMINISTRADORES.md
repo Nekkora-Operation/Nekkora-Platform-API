@@ -121,5 +121,23 @@ Dê só o que a pessoa vai usar. Para a conferência da publicação: `admin.met
 
 `admin.organizations.approve` (ADMIN-005) é concedida à parte, só a quem vai aprovar organizações, sempre junto com `admin.users.read` (a ação fica na ficha do usuário). A aprovação ainda depende da chave `NEKKORA_ADMIN_APROVACAO_ORGANIZACOES`, desligada por padrão: com ela desligada, a ficha mostra a situação, mas a ação não aparece e a API recusa.
 
-### 6.3 Futuro
+### 6.3 Habilitação da aprovação de organizações (ADMIN-005)
+Cada passo precisa de autorização da titular. A publicação do código não habilita nada sozinha.
+
+1. **Migrations, em ordem numérica.** A 086 (SEGURANCA-001, índices, sem elevação) entra **antes ou junto** da 087 (com elevação, como a 085).
+   - O `migrar.sh atualizar` aplica só de ATUAL+1 em diante. O `ativar-revisao.sh` confere apenas as migrations já aplicadas.
+   - Se a 087 chegar à produção sem a 086, a 086 nunca será aplicada, e nenhum script vai recusar.
+   - Nesse caso, renumere antes de publicar: a migration que ficar para depois recebe um número maior que o da produção.
+   - No ensaio, as duas ordens chegaram ao mesmo esquema. O risco é só a 086 ser pulada.
+2. **Revisão da API com a 087, chave desligada.** A `NEKKORA_ADMIN_APROVACAO_ORGANIZACOES` fica ausente ou `false` (padrão). A ficha passa a mostrar a situação das organizações, mas não oferece a aprovação.
+3. **Permissão.** O comando `permissoes` **substitui o conjunto inteiro**.
+   - Para uma conta que já tem as sete permissões anteriores, informe as **oito**:
+     `admin.access.mfa,admin.access.password,admin.audit.read,admin.licenses.read,admin.licenses.write,admin.metrics.read,admin.organizations.approve,admin.users.read`.
+   - Informar só a permissão nova **retira as outras sete**.
+   - Antes da 087, o banco recusa a permissão nova.
+   - Confira com `consultar` que as oito aparecem.
+4. **Chave ligada** só com uma autorização própria. A capacidade da aprovação é fixa (50 máquinas, 5 execuções simultâneas, 50 pendentes, sem limiar de alerta).
+5. **Aplicativo.** O Nekkora Admin precisa de uma versão com a ADMIN-005. A instalação é manual, nunca por atualização automática.
+
+### 6.4 Futuro
 Quando o IdP corporativo e a CA operacional existirem, o caminho pode passar para a `nekkora-ops`, com certificado de 15 minutos.
