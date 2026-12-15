@@ -23,7 +23,8 @@ public record PlatformProperties(
     public record Database(String url, String user, String password, int maxPoolSize) {
     }
 
-    public record Argon2(int memoryKib, int iterations, int parallelism, int maxConcurrent, int queue, long waitMs) {
+    /** SEGURANCA-001 (SEG-04): perOrigin = calculos simultaneos por origem; suspectSlots = vagas da origem suspeita. */
+    public record Argon2(int memoryKib, int iterations, int parallelism, int maxConcurrent, int queue, long waitMs, int perOrigin, int suspectSlots) {
     }
 
     /** Chaves em base64. aesPorId: "k1:<base64>,k0:<base64>". */
@@ -54,6 +55,12 @@ public record PlatformProperties(
             Duration recoveryResponseFloor,
             int r10Exchanges, Duration r10Window,
             int r11Creations, Duration r11Window,
-            int r13Failures, Duration r13Window) {
+            int r13Failures, Duration r13Window,
+            int r15Failures, Duration r15Window, int r15Block, Duration r15Known) {
+        public Limits {
+            if (r15Known == null) {
+                r15Known = Duration.ofDays(30);
+            }
+        }
     }
 }
