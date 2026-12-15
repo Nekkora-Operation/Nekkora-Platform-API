@@ -124,11 +124,10 @@ Dê só o que a pessoa vai usar. Para a conferência da publicação: `admin.met
 ### 6.3 Habilitação da aprovação de organizações (ADMIN-005)
 Cada passo precisa de autorização da titular. A publicação do código não habilita nada sozinha.
 
-1. **Migrations, em ordem numérica.** A 086 (SEGURANCA-001, índices, sem elevação) entra **antes ou junto** da 087 (com elevação, como a 085).
-   - O `migrar.sh atualizar` aplica só de ATUAL+1 em diante. O `ativar-revisao.sh` confere apenas as migrations já aplicadas.
-   - Se a 087 chegar à produção sem a 086, a 086 nunca será aplicada, e nenhum script vai recusar.
-   - Nesse caso, renumere antes de publicar: a migration que ficar para depois recebe um número maior que o da produção.
-   - No ensaio, as duas ordens chegaram ao mesmo esquema. O risco é só a 086 ser pulada.
+1. **Migrations, em ordem numérica.** A publicação da SEGURANCA-001 #142 (086: índices, sem elevação) vem **antes da #148 ou junto dela**. A 087 tem elevação, como a 085, e é aplicada depois da 086.
+   - **Exigência operacional desta entrega.** O ensaio local em ordem inversa foi só diagnóstico e não autoriza publicar a 087 antes da 086.
+   - O `migrar.sh atualizar` aplica só de ATUAL+1 em diante. Uma 086 que chegasse depois da 087 seria pulada.
+   - A trava contra lacunas na sequência está proposta na Infra (`migrar.sh` recusa antes de qualquer ação). Até ela ser publicada, a conferência é manual: a revisão publicada tem 001..087 sem lacuna.
 2. **Revisão da API com a 087, chave desligada.** A `NEKKORA_ADMIN_APROVACAO_ORGANIZACOES` fica ausente ou `false` (padrão). A ficha passa a mostrar a situação das organizações, mas não oferece a aprovação.
 3. **Permissão.** O comando `permissoes` **substitui o conjunto inteiro**.
    - Para uma conta que já tem as sete permissões anteriores, informe as **oito**:
